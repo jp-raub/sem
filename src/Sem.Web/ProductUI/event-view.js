@@ -3043,7 +3043,7 @@ window.SemEventView=(()=>{
  function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
   const s=c.subject;c.options.notice('パートを代理登録','');
-  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),exception:false,askException:false,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
@@ -3051,7 +3051,7 @@ window.SemEventView=(()=>{
   pxModal={ctx:c,kind:'release',verb:'削除',subjectId:s.userId,name:s.displayName,slot:x,label:(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='release';pxModFill(pxModal);}
  // 再描画の前に入力欄の値をモーダルの状態へ戻す（選択・理由を失わない）。
- function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
+ function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');const x=document.querySelector('#proxy-part-exception');if(x)m.exception=x.checked;if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
  // 今回の選択で増える曲数が残りを超えるときの案内（送信は止めない＝サーバーが最終判断）。
  function pxModLimit(m){const n=document.querySelector('#proxy-reg-limit');if(!n||m.kind!=='register')return;const songs=new Set();for(const x of m.free)if(m.picked.has(x.slotId)&&!m.own.has(x.songId))songs.add(x.songId);
   const left=Math.max(0,m.remaining);n.textContent='このフェーズで選べる曲数は残り'+left+'曲です。'+(songs.size>left?'今回の選択は新しい曲が'+songs.size+'曲あり、上限を超えます（送信すると、超える場合は全件登録されません）。':'');n.className=songs.size>left?'tiny error':'tiny muted';}
@@ -3080,7 +3080,9 @@ window.SemEventView=(()=>{
      for(const g of bySong.values()){const row=el('div',{class:'proxy-pick-song'});row.append(el('strong',{},g.title));
       for(const x of g.parts){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',value:x.slotId,name:'ProxySlot'});cb.checked=m.picked.has(x.slotId);if(m.busy||m.locked)cb.disabled=true;cb.onchange=()=>{if(pxModal!==m)return;pxModKeep(m);pxModLimit(m);};l.append(cb,x.partName);row.append(l);}
       box.append(row);}
-     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));focus=m.unknown?null:'#proxy-pick-list input';}
+     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
+     // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
+     if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
    }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
@@ -3112,9 +3114,9 @@ window.SemEventView=(()=>{
   const c=m.ctx;if(px!==c||pxModal!==m)return;
   const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds,!!m.exception]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds,...(m.exception?{partException:true}:{})}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
   const r=await pxPost(c,ans?'/proxy/answers':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
@@ -3131,7 +3133,7 @@ window.SemEventView=(()=>{
   if(st===409&&code==='phaseClosed'){stop('現在は代理登録を受け付けていません。',{stale:true,refresh:true});return;}
   if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
   if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
-  if(st===409&&code==='compatibility'){stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。');return;}
+  if(st===409&&code==='compatibility'){m.askException=true;stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。それでも兼ねる場合は「兼務の例外として登録する」にチェックを入れてください。');return;}
   if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
   if(st===409&&code==='answerChanged'&&ans){pxAnsConflict(m,b);return;}
   if(st===409&&code==='notParticipant'&&ans){stop(PX_ANS.notParticipant,{stale:true,refresh:true});return;}

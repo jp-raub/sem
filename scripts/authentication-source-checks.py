@@ -639,7 +639,8 @@ assert pr_endpoint_code.count('MapPost')==1 and all(w not in pr_endpoint_code fo
 assert pr_endpoint_code.index('AuthorizeAsync')<pr_endpoint_code.index('EventEntryRules.ParseProxy')<pr_endpoint_code.index('ProxyRegisterAsync')  # 権限確認→入力検査→登録
 for forbidden in ('ILogger','LogInformation','LogWarning','LogError','Console.','DisplayName','.Email','FromSql','SqlQuery','ExecuteSql'):
     assert forbidden not in pr_endpoint_code, forbidden  # 応答・ログへ名前・メールを出さない
-assert 'ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"]' in pr_en_code and 'Shape(root, ProxyRequired, [])' in pr_en_code  # 通知の有無を変える項目を受け付けない（5項目だけ）
+assert 'ProxyRequired = ["operationId", "subjectId", "phaseId", "reason", "slotIds"]' in pr_en_code and 'Shape(root, ProxyRequired, ["partException"])' in pr_en_code  # 通知の有無を変える項目を受け付けない（必須5項目と、任意の兼務の例外だけ）
+assert 'if (violations.Length > 0 && !partException) throw' in pr_en_code and pr_en_code.count('!partException')==1  # 兼務の例外が外すのは兼務の判定だけ（曲数・人数・先着・フェーズは外さない）
 assert 'ProxyKeyPrefix = "prg:"' in pr_en_code and 'Code: "notifyUnavailable"' in pr_en_code and 'if (proxy && !queued) throw new Abort' in pr_en_code and 'requireManage: proxy' in pr_en_code and 'ProxyRegistrationUsers.SubjectNameAsync' in pr_en_code and 'subject == actor ? null' in pr_en_code  # 接頭辞・通知の強制・管理者権限・本人拒否
 assert pr_en_code.index('var queued = await BusinessMailOutbox.AddAsync(')<pr_en_code.index('if (proxy && !queued)')<pr_en_code.index('db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ProxyRegisteredAction')<pr_en_code.index('db.SaveChangesAsync(ct) != expected')  # 通知の積込み（積めなければ中止）→監査→同じ保存
 assert 'EventEntryService.ProxyRegisteredAction' in au_reader and 'EventEntryService.ProxyConvertedAction' in au_reader  # 監査ログの表示名
