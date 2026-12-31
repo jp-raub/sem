@@ -405,6 +405,7 @@ static class TimetableChecks
             Check(song.SortOrder == 3 && song.Artist == "新しい歌手" && tp[3].SongId == song.Id, "曲と時間枠は1対1・曲のSortOrderも同期");
             var audits = (await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evt:")).OrderBy(x => x.Id).ToListAsync()).Where(x => !auditsBefore.Contains(x.Id)).ToList();
             Check(audits.Count == 2 && audits.All(x => x.Action == "TimePartAdded" && x.ActorId == manager.Id && x.At == h.Clock.Now.ToUnixTimeSeconds()) && audits.All(x => x.Id.Length is 69 or 71 && x.Id.StartsWith("evt:") && x.Id[36] == ':'), "Audits.Idは evt:+32桁+:+32桁（複数行は#n）で、Actionは TimePartAdded");
+            Check(audits.All(x => AuditState.Parse(x.AfterState) is { Count: > 0 }), "タイムテーブルの追加の監査に操作後の状態データが残る");
             // Audits.Id・EntityId にはランダムな16進（ハッシュ・GUID）が入るため、"301" の単純な部分一致は約5%で偶然に当たる。
             // 16進の文字に挟まれていない単独の "301"（＝入力した演奏時間そのもの）だけを内容の混入とみなす。
             var auditJson = JsonSerializer.Serialize(audits);

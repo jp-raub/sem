@@ -115,6 +115,7 @@ static class CreateChecks
             Check(defs.Select(x => (x.Name, x.NormalizedName, x.Category, x.SourcePresetId, x.SortOrder)).SequenceEqual([("Vo", "VO", "Sing", "preset-vo", 0), ("Gt", "GT", "Play", "preset-gt", 1), ("Sax", "SAX", "Play", null, 2)]) && defs.All(x => x.DeletedAt is null), "パート定義はプリセットのコピー（表示順）＋追加パート");
             var audit = await d.Audits.AsNoTracking().SingleAsync();
             Check(audit.Action == "EventCreated" && audit.ActorId == admin.Id && audit.EntityId == id && audit.At == h.Clock.Now.ToUnixTimeSeconds(), "監査は作成者・作成の事実・イベントID・時刻");
+            Check(audit.BeforeState is null && AuditState.Parse(audit.AfterState)?.Any(k => k.Key == "イベント名") == true, "イベント作成の監査に操作後の状態データが残る（操作前は無し）");
             Check(audit.Id.StartsWith("evc:") && audit.Id.Length == 4 + 32 + 1 + 32 && !audit.Id.Contains(op) && !audit.Id.Contains("春"), "監査IDは冪等キー（operationId・題名をそのまま含まない・69字）");
             Check(!string.Join("|", audit.Id, audit.ActorId, audit.Action, audit.EntityId).Contains("春のセッション") && !string.Join("|", audit.Id, audit.ActorId, audit.Action, audit.EntityId).Contains("合成スタジオ"), "監査へ題名・場所を書かない");
             Check(await d.EventAdmins.CountAsync() == 0 && await d.EventThemePreferences.CountAsync() == 0 && await d.EventHeaderImages.CountAsync() == 0, "担当管理者・テーマ行・ヘッダー画像は作らない");

@@ -161,6 +161,7 @@ static class AdminAssignChecks
             var audits = await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("eva:")).ToListAsync();
             Check(audits.Count == 1 && audits[0].Action == "EventAdminGranted" && audits[0].EntityId == E1 + "/" + ca.Id && audits[0].ActorId == manager.Id && audits[0].At == h.Clock.Now.ToUnixTimeSeconds(), "監査 EventAdminGranted（EntityId＝イベントID/利用者ID・操作者・時刻）");
             Check(audits[0].Detail == "追加：検査 アルファ", "Detail は「追加：表示名」だけ（メール・利用者IDなし）：" + audits[0].Detail);
+            Check(AuditState.Parse(audits[0].BeforeState)?.Any(k => k.Value == "なし") == true && AuditState.Parse(audits[0].AfterState)?.Any(k => k.Value == "あり") == true, "担当管理者の追加の監査に操作前（なし）・操作後（あり）の状態データが残る");
             Check(audits[0].Id.StartsWith("eva:") && audits[0].Id.Length <= 80 && audits[0].EntityId.Length <= 128 + 1 + 36, "Audit.Idは80字以内・EntityIdは複合形式の長さ内");
         });
         var c1 = await Counts(h);

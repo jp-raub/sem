@@ -151,6 +151,7 @@ static class PresetChecks
             var audits = await d.Audits.AsNoTracking().Where(x => x.Id.StartsWith("evs:")).ToListAsync();
             Check(audits.Count == 1 && audits[0].Action == "PartPresetUpdated" && audits[0].EntityId == violin && audits[0].ActorId == admin.Id && audits[0].At == h.Clock.Now.ToUnixTimeSeconds(), "監査 PartPresetUpdated（EntityId＝プリセットId）");
             Check(audits[0].Id.Length == 4 + 32 + 1 + 32 && !audits[0].Id.Contains("Violin"), "監査IDは冪等キー（69字・名前を含まない）");
+            Check(AuditState.Parse(audits[0].AfterState)?.Any(k => k.Value == "Violin") == true, "演奏パートのプリセットの監査に操作後の状態データが残る");
         });
 
         // ---- 改名・分類変更（大文字小文字だけの改名も可） ---------------------------------------------------------
