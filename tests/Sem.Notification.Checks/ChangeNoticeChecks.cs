@@ -201,6 +201,7 @@ static class ChangeNoticeChecks
         var mailer = new FakeMailSender();
         await e.NewWorker(mail: mailer).RunOnceAsync(CancellationToken.None);
         Check(mailer.Count == 4 && mailer.Calls.All(c => c.To == "rg3@example.invalid" && c.Body.Contains("合成イベント") && !c.Body.Contains("http")) && (await e.Db(d => d.NoticeDeliveries.AsNoTracking().CountAsync(x => x.UserId == sp.Id && x.Channel == "Mail" && x.Status == "Sent"))) == 4, "メールが4通送られ、行は送信済みになる（イベント名だけ。URLなし）");
+        Check(await e.Db(d => d.BusinessNotifications.CountAsync(x => x.UserId == sp.Id)) == 0, "二重送信なし：これらの通知は集約メールの保管（BusinessNotifications）には積まない（メールは配信キューの1通だけ）");
         // 繰り上げ（キャンセル待ちから観覧の確定）も同じ設定でメールの行を作る。メールをオフにした人には作らない。
         var pr = await e.SeedUser("rg4"); var prOff = await e.SeedUser("rg5");
         await e.Db(async d => { d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = prOff.Id, Kind = "registration", MailEnabled = false, PushEnabled = true, Version = 1, ChangedAt = 1 }); await d.SaveChangesAsync(); });
