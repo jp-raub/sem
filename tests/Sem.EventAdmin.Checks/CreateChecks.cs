@@ -97,7 +97,7 @@ static class CreateChecks
         Check(created.Code == 200 && created.Json().EnumerateObject().Select(p => p.Name).SequenceEqual(["id"]), "作成は200で{id}だけを返す");
         var id = created.Json().GetProperty("id").GetString()!;
         Check(Guid.TryParse(id, out _), "イベントIDはサーバーが生成したGUID");
-        Check(Diff(c0, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "増えた表は SessionEvents／Phases／EventPartDefinitions／Audits だけ");
+        Check(Diff(c0, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,EventPhaseNotices:+1,Phases:+2,SessionEvents:+1", "増えた表は SessionEvents／Phases／EventPartDefinitions／EventPhaseNotices／Audits だけ");
         // 通知の既定のコピー（T65）：作成時点で有効・メール確認済みの全員へ、そのイベントの「あなたへの通知」の行を同じ保存で足す（無効・メール未確認の人には作らない）。他のイベントの行は増やさない。
         var copiedTo = await h.Db(d => d.Set<EventNotificationSetting>().AsNoTracking().Where(x => x.EventId == id).Select(x => x.UserId).ToListAsync());
         var eligible = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Enabled && u.EmailConfirmed).Select(u => u.Id).ToListAsync());
@@ -234,7 +234,7 @@ static class CreateChecks
         var firstId = first.Json().GetProperty("id").GetString();
         var replay = await a.Post(Create, idem);
         Check(first.Code == 200 && replay.Code == 200 && replay.Json().GetProperty("id").GetString() == firstId, "同じ要求の再送は200で同じID");
-        Check(Diff(ci, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "再送では何も増えない（1件だけ作られる）");
+        Check(Diff(ci, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,EventPhaseNotices:+1,Phases:+2,SessionEvents:+1", "再送では何も増えない（1件だけ作られる）");
         var upper = await a.Post(Create, idem.ToDictionary(x => x.Key, x => x.Key == "operationId" ? opKey.ToUpperInvariant() : x.Value));
         Check(upper.Code == 200 && upper.Json().GetProperty("id").GetString() == firstId, "operationIdの大文字小文字違いも同じ操作");
         var reordered = await a.Post(Create, idem.ToDictionary(x => x.Key, x => x.Key == "presetIds" ? new[] { "preset-gt", "preset-vo" } : x.Value));
@@ -243,7 +243,7 @@ static class CreateChecks
         Check(changed.Code == 409 && Code(changed) == "operationId" && !changed.Body.Contains("別の題名"), "同じoperationIdで内容が違えば409（code=operationId）");
         foreach (var (key, value) in new (string, object?)[] { ("location", "別の場所"), ("scheduledDate", "2026-12-21T19:00:00+09:00"), ("opensAt", null), ("presetIds", new[] { "preset-vo" }), ("addedParts", Array.Empty<object>()) })
             Check((await a.Post(Create, idem.ToDictionary(x => x.Key, x => x.Key == key ? value : x.Value))).Code == 409, "operationId再利用で " + key + " が違えば409");
-        Check(Diff(ci, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "409では何も増えない");
+        Check(Diff(ci, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,EventPhaseNotices:+1,Phases:+2,SessionEvents:+1", "409では何も増えない");
         await h.Db(async d => { var s = await d.PartPresetStates.SingleAsync(); s.RowVersion = 9; await d.SaveChangesAsync(); });
         var afterBump = await a.Post(Create, idem);
         Check(afterBump.Code == 200 && afterBump.Json().GetProperty("id").GetString() == firstId, "プリセットが更新された後の再送も、作成済みなら元のIDを返す（409にしない）");
@@ -257,7 +257,7 @@ static class CreateChecks
         var twin = Body(v0, b => b["title"] = "二重送信");
         var twins = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => a.Post(Create, twin)));
         Check(twins.All(r => r.Code == 200) && twins.Select(r => r.Json().GetProperty("id").GetString()).Distinct().Count() == 1, "同時の二重送信は全て200で同じID");
-        Check(Diff(cd, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "同時の二重送信で作られるのは1件だけ");
+        Check(Diff(cd, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,EventPhaseNotices:+1,Phases:+2,SessionEvents:+1", "同時の二重送信で作られるのは1件だけ");
 
         // 同時作成：別operationIdは別イベント。制約違反（500）にならない。
         for (var round = 0; round < 4; round++)
@@ -265,7 +265,7 @@ static class CreateChecks
             var cr = await Counts(h);
             var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => a.Post(Create, Body(v0, b => b["title"] = $"同時{round}-{i}"))));
             Check(results.All(r => r.Code == 200) && results.Select(r => r.Json().GetProperty("id").GetString()).Distinct().Count() == 6, $"同時作成（{round + 1}回目）は6件とも成功し別ID");
-            Check(Diff(cr, await Counts(h)) == "Audits:+6,EventPartDefinitions:+18,Phases:+12,SessionEvents:+6", "同時作成の行数");
+            Check(Diff(cr, await Counts(h)) == "Audits:+6,EventPartDefinitions:+18,EventPhaseNotices:+6,Phases:+12,SessionEvents:+6", "同時作成の行数");
         }
         Check(await h.Db(async d => await d.Phases.CountAsync(p => p.IsActive && p.DeletedAt == null) == await d.SessionEvents.CountAsync()), "全イベントで有効フェーズはちょうど1つ（一意索引に違反しない）");
         Check(await h.Db(async d => await d.SessionEvents.AsNoTracking().Select(e => e.Id).Distinct().CountAsync() == await d.SessionEvents.CountAsync()), "イベントIDは重複しない");
@@ -278,7 +278,7 @@ static class CreateChecks
         Check((await a.Send(HttpMethod.Put, Create, JsonSerializer.Serialize(Body(v0)))).Code == 405, "PUTは405");
 
         // ---- ロールバック（トリガー注入） -----------------------------------------------------------------------
-        foreach (var (table, trigger) in new[] { ("Audits", "fail_audit"), ("EventPartDefinitions", "fail_part"), ("Phases", "fail_phase"), ("EventNotificationSettings", "fail_setting") })
+        foreach (var (table, trigger) in new[] { ("Audits", "fail_audit"), ("EventPartDefinitions", "fail_part"), ("Phases", "fail_phase"), ("EventNotificationSettings", "fail_setting"), ("EventPhaseNotices", "fail_phasenotice") })
         {
             var rb = await Counts(h);
             await h.Db(d => d.Database.ExecuteSqlRawAsync($"CREATE TRIGGER {trigger} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic-failure'); END;"));
@@ -288,7 +288,7 @@ static class CreateChecks
             Check(!failed.Body.Contains("synthetic-failure") && !failed.Body.Contains(Sentinel), "失敗の応答に例外本文・入力値を出さない");
             await h.Db(d => d.Database.ExecuteSqlRawAsync($"DROP TRIGGER {trigger};"));
             var after = await a.Post(Create, Body(v0, b => { b["operationId"] = rbOp; b["title"] = Sentinel; }));
-            Check(after.Code == 200 && Diff(rb, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,Phases:+2,SessionEvents:+1", "失敗は記録を残さず、同じoperationIdで作り直せる（二重にならない）");
+            Check(after.Code == 200 && Diff(rb, await Counts(h)) == "Audits:+1,EventPartDefinitions:+3,EventPhaseNotices:+1,Phases:+2,SessionEvents:+1", "失敗は記録を残さず、同じoperationIdで作り直せる（二重にならない）");
         }
 
         // ---- 境界：CSRF・Origin・クエリ・本文上限・Content-Type --------------------------------------------------

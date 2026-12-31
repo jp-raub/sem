@@ -30,6 +30,10 @@ public static class NotificationKindRules
         new("progress-start", NotificationCategory.Event, "進行の開始", PushOnly: true, DefaultLeadMinutes: 5),
         new("registration", NotificationCategory.Registration, "参加の確定・解除", OwnActionResult: true),
         new("event-change", NotificationCategory.Event, "日時・会場の変更"),
+        new("event-published", NotificationCategory.Event, "イベントの公開"),
+        new("registration-open", NotificationCategory.Event, "募集の開始"),
+        new("phase-change", NotificationCategory.Event, "フェーズの変更"),
+        new("registration-closed", NotificationCategory.Event, "募集の終了"),
         new("checkin", NotificationCategory.Event, "チェックイン（受付の完了）"), // QNT39：チェックインされた本人へ。プッシュ初期オン・メール初期オフ（強制でない通知の既定）
     ];
 

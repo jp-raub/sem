@@ -266,6 +266,7 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
             ]
         };
         db.SessionEvents.Add(created);
+        db.EventPhaseNotices.Add(EventPhaseNotices.ForNew(eventId, now.ToUnixTimeSeconds())); // フェーズの変更通知の基準（非表示・未公開）。ワーカーが見る前に公開しても「公開」が抜けない
         var order = 0;
         foreach (var p in chosen)
             db.EventPartDefinitions.Add(new EventPartDefinition { Id = Guid.NewGuid().ToString(), EventId = eventId, SourcePresetId = p.Id, Name = p.Name, NormalizedName = p.NormalizedName, Category = p.Category, SortOrder = order++ });
@@ -285,7 +286,7 @@ public sealed class EventCreationService(ApplicationDbContext db, TimeProvider c
         foreach (var q in presetContent.Questions)
             db.EventQuestions.Add(new EventQuestion { Id = Guid.NewGuid().ToString(), EventId = eventId, Text = q.Text, Type = q.Type, Required = q.Required, Disabled = false, Public = q.Public, PublicText = q.PublicText, SortOrder = questionOrder++ });
         var checkinCopied = await CheckinItemService.CopyPresetAsync(db, eventId, ct); // チェックイン項目の既定値の複写（作成後のプリセットの変更は作成済みのイベントへ及ばない）
-        var expected = 1 + created.Phases.Count + order + questionOrder + 1 + recipients.Count + checkinCopied;
+        var expected = 2 + created.Phases.Count + order + questionOrder + 1 + recipients.Count + checkinCopied;
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return new(EventAdminStatus.Ok, eventId);
