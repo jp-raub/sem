@@ -24,5 +24,6 @@ await Step("b","PhaseNoticeChecks.RunAsync",()=>PhaseNoticeChecks.RunAsync()); /
 await Step("b","ChangeNoticeChecks.RunAsync",()=>ChangeNoticeChecks.RunAsync()); // 日時・会場の変更通知（QNT27・29〜31。記録・10分の待ち・宛先・本文）
 await Step("b","AccountDeletionMailChecks.RunAsync",()=>AccountDeletionMailChecks.RunAsync()); // アカウント削除の完了メール（QNT21。暗号化して一時保存・送信後に消す・7日で期限）
 await Step("b","KindRulesChecks.RunAsync",()=>KindRulesChecks.RunAsync()); // 通知の種類ごとの設定の規則（QNT2・3・6・11・12・13・15）
+await Step("b","AccountSecurityNoticeChecks.RunAsync",()=>AccountSecurityNoticeChecks.RunAsync()); // アカウント保護の完了通知の受信箱・Push（QNT14）
 Env.CleanupTemplate();
 Console.WriteLine($"Push送信・任意通知・開催通知・準備通知・本人の開始通知のPush配信・登録解除メール・開催準備開始のメール・管理者向け日次ダイジェストの送信・任意通知のメール・保持日数による削除 {Checks.Count}検査: 成功（合成データ・一時SQLite・偽の送信器・loopbackの偽サーバーのみ。実Push・実メール送信なし）");

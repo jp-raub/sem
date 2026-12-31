@@ -216,6 +216,7 @@ public static class EventCreationEndpoints
         services.AddScoped<EventSnapshotService>(); // イベント単位のスナップショット（T57 PR②。BackupSettings が未登録なら disabled）
         services.AddScoped<NotificationPreferenceService>();
         services.AddScoped<NotificationKindService>(); // 種類ごとの通知設定（QNT9・36）
+        services.AddSingleton<Sem.Authentication.IAccountSecurityNotifier, AccountSecurityNotifier>(); // アカウント保護の完了通知を受信箱・Pushへ（メールは認証サービスが送る）
         services.AddScoped<NotificationSettingsService>(); // 通知の既定とイベントごとの設定（T64-1。画面は T62／T65）
         services.AddScoped<ProfileQuestionEditService>();
         services.AddRateLimiter(o => o.AddPolicy(Policy, c =>
