@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
@@ -999,6 +1000,9 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     /// 削除対象が無い（存在しない・他イベント・削除済み・<b>他人のコメント</b>）ときは何も書かず <c>CommentDeleted=false</c>（already）。他人のコメントは消えず、存在の有無も区別して返さない。
     /// フェーズ・期限・Hiddenでない限りの制限は無い。通知は無い。途中失敗は全体を巻き戻す。
     /// </summary>
+    /// <summary>本人がコメントを削除できる期間（投稿から）。</summary>
+    public static readonly TimeSpan OwnCommentDeleteWindow = TimeSpan.FromMinutes(10);
+
     public Task<EventEntryResult> DeleteOwnCommentAsync(AccountPasskeySession s, string eventId, EventCommentDeleteInput input, CancellationToken ct) =>
         InTransactionAsync(() => DeleteOwnCommentCoreAsync(s, eventId, input, ct), ct);
 
@@ -1020,6 +1024,11 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
             if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != me || previous.Kind != "Delete") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
             return new(EventEntryStatus.Ok, CommentDeleted: true);
         }
+
+        // 3b 本人の削除は、投稿から10分以内だけ（QRQ14）。過ぎていれば何も書かず Conflict(commentDeleteExpired)。管理者の削除（DeleteCommentAsync）には期限が無い。
+        var postedAt = await db.EventComments.AsNoTracking().Where(c => c.Id == input.CommentId && c.EventId == eventId && c.UserId == me).Select(c => c.CreatedAt).SingleOrDefaultAsync(ct);
+        if (postedAt is not null && !(DateTimeOffset.TryParse(postedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var posted) && now - posted <= OwnCommentDeleteWindow))
+            throw new Abort(new(EventEntryStatus.Conflict, Code: "commentDeleteExpired"));
 
         // 4 物理削除（このイベントの本人のコメントだけ）。0行は「既に無い／本人のものではない」で、何も書かない。
         var removed = await db.EventComments.Where(c => c.Id == input.CommentId && c.EventId == eventId && c.UserId == me).ExecuteDeleteAsync(ct);

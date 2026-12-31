@@ -204,6 +204,22 @@ static class OwnCommentDeleteChecks
             Check((await Own(lc, "oc-l", target)).Code == 429 && (await limited.Db(async d => await d.EventComments.CountAsync())) == 1, "429の要求は何も消さない");
             Check(Status(await Own(lc2, "oc-l", target)) == "already", "制限は他の利用者へ及ばない（他人のコメントは消えない）");
         }
+        // ---- 投稿から10分（QRQ14）：10分ちょうどまでは本人が削除でき、1秒過ぎると409 commentDeleteExpired。管理者は期限なし ----
+        await Wipe(h);
+        var fresh = await CommentDeleteChecks.SeedComment(h, E, ua, createdAt: h.Clock.Now.AddMinutes(-10).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"));
+        var stale = await CommentDeleteChecks.SeedComment(h, E, ua, createdAt: h.Clock.Now.AddMinutes(-10).AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"));
+        var before10 = await CommentChecks.CState(h);
+        var tooLate = await Own(a, E, stale);
+        Check(tooLate.Code == 409 && Code(tooLate) == "commentDeleteExpired" && NoStore(tooLate) && !tooLate.Body.Contains(stale) && before10 == await CommentChecks.CState(h) && (await CommentIds(h, E)).Contains(stale), "投稿から10分を過ぎた本人の削除は409 commentDeleteExpired。何も書かず、コメントは残る");
+        var onTime = await Own(a, E, fresh);
+        Check(onTime.Code == 200 && Status(onTime) == "deleted" && !(await CommentIds(h, E)).Contains(fresh), "投稿からちょうど10分までは、本人が削除できる");
+        var byAdmin = await CommentDeleteChecks.Del(ev, E, stale);
+        Check(byAdmin.Code == 200 && Status(byAdmin) == "deleted" && !(await CommentIds(h, E)).Contains(stale), "10分を過ぎたコメントも、管理者は削除できる（期限なし）");
+        var staleOp = Guid.NewGuid().ToString(); var fresh2 = await CommentDeleteChecks.SeedComment(h, E, ua);
+        Check(Status(await Own(a, E, fresh2, staleOp)) == "deleted", "再送の準備：10分以内の削除は成功する");
+        h.Clock.Advance(TimeSpan.FromMinutes(11));
+        Check(Status(await Own(a, E, fresh2, staleOp)) == "deleted", "同じ操作番号の再送は、10分を過ぎても保存済みの成功を返す");
+        await Wipe(h);
         Check(!h.Logs.Text.Contains("example.invalid") && !h.Logs.Text.Contains(Note), "本人によるコメント削除の検査でもログへメール・本文を出さない");
     }
 }
