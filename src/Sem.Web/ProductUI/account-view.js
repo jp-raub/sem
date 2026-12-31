@@ -33,8 +33,8 @@
  const supported=()=>isSecureContext&&!!window.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function'&&typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function';
 
  // ---- 状態（メモリだけ） ----
- let actor=null,routeKey=null,emailDraft='',flow=null,emailFlow=null,pendingEmail=null,notice=null,hooks=null,gen=0,controller=null,pendingDelete=null,deleteGen=0,stale=false;
- function reset(){gen++;controller?.abort();controller=null;deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;pendingEmail?.controller?.abort();pendingEmail=null;stale=false;actor=null;routeKey=null;emailDraft='';flow=null;emailFlow=null;notice=null;}
+ let actor=null,routeKey=null,emailDraft='',flow=null,emailFlow=null,pendingEmail=null,notice=null,hooks=null,gen=0,controller=null,pendingDelete=null,deleteGen=0,stale=false,renameIdx=null,renameBusy=false;
+ function reset(){gen++;controller?.abort();controller=null;deleteGen++;pendingDelete?.controller?.abort();pendingDelete=null;pendingEmail?.controller?.abort();pendingEmail=null;stale=false;actor=null;routeKey=null;emailDraft='';flow=null;emailFlow=null;notice=null;renameIdx=null;renameBusy=false;}
  window.addEventListener('hashchange',reset);window.addEventListener('pagehide',reset);
  const newFlow=stage=>({stage,id:null,expiresAt:null,registrationUntil:null,token:null,name:'',status:null,busy:false,mailAccepted:null});
  const newEmailFlow=stage=>({stage,id:null,expiresAt:null,token:null,target:'',status:null,busy:false,focus:null});
@@ -309,6 +309,21 @@
   finally{if(g===gen){controller=null;if(emailFlow===f)busy(false);}}
  }
 
+ // 名前の変更：表示名だけを変える（再認証は不要）。サーバーが成功と返したときだけ「変更しました」と表示し、一覧は取り直す。
+ async function renameSave(ctx){
+  const key=ctx.v.passkeys[renameIdx],input=document.getElementById('account-rename-input');if(!key||!input||renameBusy)return;
+  const name=input.value.trim();
+  if(!name||name.length>60){notice={kind:'error',text:'パスキー名は1〜60文字で入力してください。'};ctx.repaint(ctx.v);return;}
+  renameBusy=true;ctx.repaint(ctx.v);
+  try{
+   const r=await post('rename',{ref:key.ref,name});
+   renameBusy=false;
+   if(r.ok){renameIdx=null;notice={kind:'info',text:'パスキー名を変更しました。'};ctx.reload();return;}
+   notice={kind:'error',text:r.status===404?'対象が見つかりません。一覧を更新してください。':r.status===429?THROTTLED:'名前を変更できませんでした。入力を確認して、もう一度お試しください。'};
+  }catch(e){renameBusy=false;notice={kind:'error',text:FAIL};}
+  ctx.repaint(ctx.v);
+ }
+
  // ---- 一覧・メール変更入口 ----
  function content(v,{esc,dateText,displayName},routeHash){
   if(actor!==v.actorId||routeKey!==routeHash){reset();actor=v.actorId;routeKey=routeHash;}
@@ -319,7 +334,7 @@
   const scope=email?'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。メールアドレスの変更は、既存パスキーでの本人確認と新アドレスのメール確認を経て確定します（メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は、全体管理者のサービス管理から行います。</div>':'<div id="account-scope" class="notice preview-notice">本人の保存済みアカウント情報を参照しています。パスキーの追加・削除・メールアドレスの変更は、既存パスキーでの本人確認を経て保存します（追加・削除・メール変更はメール確認も必要で、メールを送信できる配置でだけ使えます）。復旧は管理者または運用者が始めた場合に、保存済みメールのリンクから本人が完了します。管理者が復旧を始める操作は全体管理者のサービス管理から行い、ここでは何も変更しません。</div>';
   const mail=hub?`<section class="account-email-summary"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a><h2>パスキー</h2></section>`:'';
   const note=notice?`<p id="account-notice" class="tiny muted" role="status" aria-live="polite">${esc(notice.text)}</p>`:'';
-  const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td><button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加は、既存パスキーでの本人確認と、保存済みメールのリンクでの確認が必要です。削除は、保存済みメールのリンクでの確認と、登録済みのパスキーでの本人確認が必要です。完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<div class="plain-section"><h4>運用者の緊急復旧</h4><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></div>`;
+  const keys=`${note}<p>複数の端末を登録しておくと、端末紛失時に別のパスキーを使えます。</p><div class="table-wrap"><table><thead><tr><th>パスキー名</th><th>登録日時</th><th>操作</th></tr></thead><tbody>${v.passkeys.map((k,index)=>`<tr><td>${renameIdx===index?`<input id="account-rename-input" type="text" maxlength="60" value="${esc(k.name||'')}" aria-label="パスキー名" autocomplete="off">`:esc(k.name||'名前未設定')}</td><td>${k.createdAt===null?'記録なし':esc(dateText(k.createdAt))}</td><td>${renameIdx===index?`<button id="account-rename-save" class="primary" ${renameBusy?'disabled':''}>保存</button> <button id="account-rename-cancel" ${renameBusy?'disabled':''}>キャンセル</button>`:`<button id="account-rename-${index}" data-key-rename="${index}" ${renameIdx!==null?'disabled':''}>名前を変更</button> `}<button id="account-delete-${index}" data-key-delete="${index}" ${v.passkeys.length<=1?'disabled':''} aria-describedby="account-scope">削除</button></td></tr>`).join('')}</tbody></table></div>${v.passkeys.length?'':'<p class="muted">登録済みパスキーはありません。</p>'}<p class="tiny muted">最後の有効なパスキーは削除できません。追加は、既存パスキーでの本人確認と、保存済みメールのリンクでの確認が必要です。削除は、保存済みメールのリンクでの確認と、登録済みのパスキーでの本人確認が必要です。完了すると${NOTIFY}</p><button id="add-passkey" class="primary" aria-describedby="account-scope">パスキーを追加</button>${hub?'':'<p><a href="#/account/email">メールアドレス変更の画面</a></p>'}<div class="plain-section"><h4>運用者の緊急復旧</h4><p>最後のサービス管理者も全パスキーを紛失した場合は、ホスト管理権限を持つ運用者の限定手順を利用します。公開画面からの認証迂回は提供しません。</p></div>`;
   const change=note+'<p>既存パスキーの再認証→新アドレス確認→変更完了。旧アドレスにも通知します。復旧とは別の操作です。変更を確定すると、このアカウントのすべてのログインが失効するため、新しいアドレスでログインし直してください。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">新しいメールアドレス<span class="field-status">任意</span></span><input id="new-email" type="email" maxlength="254" autocomplete="off" placeholder="新しいメールアドレス"></label><button id="email-preview" aria-describedby="account-scope">メール変更を始める</button><p class="tiny muted">入力はこのページのメモリ内だけです。画面移動・再読み込み・ログアウトでは破棄します。</p>';
   // 統合画面（#/account）：見出し・パンくずは持たず、メールアドレスとパスキーの区画だけを返す（運用者の緊急復旧は置かない。Q55=B）。
   if(mine)return `<div class="account-management-hub" id="my-account-security">${scope}<section class="panel" id="my-email-frame"><h2>メールアドレス</h2><p id="account-email">${esc(v.email)}</p><a id="manage-email" href="#/account/email">メールアドレスを変更</a></section><section class="panel" id="my-passkey-frame"><h2>パスキー</h2>${keys.replace(/<div class="plain-section">.*<\/div>/,'')}</section></div>`;
@@ -330,6 +345,9 @@
   const input=document.querySelector('#new-email');
   if(input){input.value=emailDraft;input.oninput=()=>{emailDraft=input.value;input.setCustomValidity('');};document.querySelector('#email-preview').onclick=()=>{const value=input.value.trim();if(!value){input.setCustomValidity('新しいメールアドレスを入力してください。');input.reportValidity();return;}if(!input.reportValidity())return;if(value.toLowerCase()===String(v.email).toLowerCase()){input.setCustomValidity('現在のメールアドレスと同じです。別のアドレスを入力してください。');input.reportValidity();return;}ctx.open('email',{email:value});};}
   document.querySelector('#add-passkey')?.addEventListener('click',()=>ctx.open('add',{}));
+  document.querySelectorAll('[data-key-rename]').forEach(b=>b.onclick=()=>{renameIdx=Number(b.dataset.keyRename);notice=null;ctx.repaint(v);document.getElementById('account-rename-input')?.focus({preventScroll:true});});
+  document.querySelector('#account-rename-cancel')?.addEventListener('click',()=>{renameIdx=null;ctx.repaint(v);});
+  document.querySelector('#account-rename-save')?.addEventListener('click',()=>renameSave(c));
   document.querySelectorAll('[data-key-delete]').forEach(b=>b.onclick=()=>ctx.open('delete',{index:Number(b.dataset.keyDelete),fingerprint:JSON.stringify(v.passkeys)}));
   document.querySelector('#cancel-account-flow')?.addEventListener('click',()=>cancelFlow(c));
   if(emailFlow){

@@ -26,7 +26,7 @@ public static class AccountPasskeyEndpoints
     const string EmailUnconfirmed = "メールのリンクでの確認がまだ完了していません。届いたメールのリンクを開いてから、もう一度お試しください。";
 
     static readonly string[] Actions =
-        ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-confirm", "delete-complete"];
+        ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-confirm", "delete-complete", "rename"];
 
     public static async Task Handle(HttpContext context, AuthenticationSettings settings, IAntiforgery antiforgery)
     {
@@ -140,6 +140,13 @@ public static class AccountPasskeyEndpoints
                 var f = JsonPostBoundary.ReadStrings(root, ["id"], [64]);
                 if (!await Fail(context, await service.CancelAddAsync(session, f[0], ct), Diagnose)) return;
                 await context.Response.WriteAsJsonAsync(new { message = "パスキーの追加を取り消しました。" }, ct);
+                break;
+            }
+            case "rename":
+            {
+                var f = JsonPostBoundary.ReadStrings(root, ["ref", "name"], [64, 200]);
+                if (!await Fail(context, await service.RenameAsync(session, f[0], f[1], ct), Diagnose)) return;
+                await context.Response.WriteAsJsonAsync(new { message = "パスキーの名前を変更しました。" }, ct);
                 break;
             }
             case "delete-begin":
