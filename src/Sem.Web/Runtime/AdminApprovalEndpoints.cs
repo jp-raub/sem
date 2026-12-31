@@ -4,7 +4,7 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>承認待ちボックスの1件。<c>Kind</c> は <c>deletion</c>（アカウント削除）・<c>recovery</c>（履歴の引き継ぎ）・<c>invitation</c>（招待リンクの依頼）・<c>selfRelease</c>（本人による登録の取り消しの申請。全イベント分）。判断は各業務の既存APIで行う。</summary>
-public sealed record AdminApprovalItem(string Kind, string Id, string RequesterName, string Text, string RequestedAt, string? DeletedDisplayName, string? DeletedAt, bool? Eligible, int? Count, int? Days, string? EventId = null, string? EventTitle = null, string? What = null);
+public sealed record AdminApprovalItem(string Kind, string Id, string RequesterName, string Text, string RequestedAt, string? DeletedDisplayName, string? DeletedAt, bool? Eligible, int? Count, int? Days, string? EventId = null, string? EventTitle = null, string? What = null, bool? Own = null);
 
 /// <summary>
 /// 管理者の承認待ちボックスのAPI（読み取りだけ）。実認証モードだけに登録され、demoには存在しない。全体管理者だけ（権限は既存の削除サービスの確認を使う）。
@@ -43,7 +43,7 @@ public static class AdminApprovalEndpoints
                                 join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id
                                 where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me))
                                 orderby q.CreatedAt, q.Id
-                                select new { q.Id, q.EventId, e.Title, q.Target, q.Reason, q.CreatedAt, u.DisplayName }).Take(Max).ToListAsync(c.RequestAborted);
+                                select new { q.Id, q.EventId, e.Title, q.Target, q.Reason, q.CreatedAt, u.DisplayName, q.UserId }).Take(Max).ToListAsync(c.RequestAborted);
                 var slotIds = sr.Where(x => x.Target != EventEntryService.SelfReleaseTargetSpectator).Select(x => x.Target).ToArray();
                 var parts = await (from p in db.SongParts.AsNoTracking().Where(x => slotIds.Contains(x.Id))
                                    join sg in db.Songs.AsNoTracking() on p.SongId equals sg.Id
@@ -51,7 +51,7 @@ public static class AdminApprovalEndpoints
                                    select new { p.Id, Label = sg.Title + "：" + pd.Name }).ToDictionaryAsync(x => x.Id, x => x.Label, StringComparer.Ordinal, c.RequestAborted);
                 var items = new List<AdminApprovalItem>();
                 items.AddRange(sr.Select(x => new AdminApprovalItem("selfRelease", x.Id, x.DisplayName, x.Reason, Iso(x.CreatedAt), null, null, null, null, null, x.EventId, x.Title,
-                    x.Target == EventEntryService.SelfReleaseTargetSpectator ? "観覧の申込み" : parts.GetValueOrDefault(x.Target, "演奏パート"))));
+                    x.Target == EventEntryService.SelfReleaseTargetSpectator ? "観覧の申込み" : parts.GetValueOrDefault(x.Target, "演奏パート"), x.UserId == me)));
                 items.AddRange(d.Value!.Select(x => new AdminApprovalItem("deletion", x.Id, x.DisplayName, x.Reason, x.RequestedAt, null, null, null, null, null)));
                 items.AddRange(r.Value!.Select(x => new AdminApprovalItem("recovery", x.Id, x.DisplayName, x.Explanation, x.RequestedAt, x.DeletedDisplayName, x.DeletedAt, x.Eligible, null, null)));
                 items.AddRange(inv.Select(x => new AdminApprovalItem("invitation", x.Id, x.DisplayName, x.Reason, Iso(x.Created), null, null, null, x.Count, x.Days)));

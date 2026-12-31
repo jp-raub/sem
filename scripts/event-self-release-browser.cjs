@@ -213,17 +213,22 @@ async function body({ page, context, base, check, database }) {
  await open(E, T1);
  await page.waitForFunction(() => document.querySelector('#self-release-requests')?.textContent.includes('理由：'));
  const boxText = await page.locator('#self-release-requests').textContent();
- check(boxText.includes('取り消しの申請') && boxText.includes('合成の理由：もう一度申請します') && boxText.includes('合成の理由：結果不明の確認') && await page.locator('#self-release-requests button:has-text("承認して取り消す")').count() === 2, '管理者：取り消しの申請の欄に理由つきで2件と「承認して取り消す」を出す');
+ check(boxText.includes('取り消しの申請') && boxText.includes('合成の理由：もう一度申請します') && boxText.includes('合成の理由：結果不明の確認') && await page.locator('#self-release-requests button:has-text("承認して取り消す")').count() === 0 && await page.locator('#self-release-requests [data-self-decision="blocked"]').count() === 2, '管理者：自分自身の申請（理由つき2件）には、承認・却下のボタンを出さず断りの文だけを出す');
+ // 自分の申請は判断できない（サーバーも断る）。以降の承認・却下の流れは、申請者と登録を別の人（OTHER）へ替えて、ほかの管理者の画面として検査する。
+ sql.prepare('UPDATE SelfReleaseRequests SET UserId = ? WHERE EventId = ? AND UserId = ?').run(OTHER, E, ME);
+ assign(ev, m['B/Gt'], OTHER); assign(ev, m['A/Vo'], OTHER);
+ await open(E, T1);
+ await page.waitForFunction(() => document.querySelector('#self-release-requests')?.textContent.includes('理由：') && document.querySelectorAll('#self-release-requests button').length === 4);
  const inboxBefore = get('SELECT COUNT(*) AS c FROM Messages').c;
  await page.locator('#self-release-requests tbody tr', { hasText: '結果不明の確認' }).locator('button:has-text("却下")').click();
  await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('結果不明の確認'));
  const rj = reqs(E).find(x => x.Target === m['B/Gt']);
- check(rj.Status === 'Rejected' && rj.Reason === '' && rj.DecidedBy === ME && owner(m['B/Gt']) === ME && slfOps(E).length === 0, '却下：状態は Rejected、理由は消え、登録は残る（枠・操作記録は不変）');
+ check(rj.Status === 'Rejected' && rj.Reason === '' && rj.DecidedBy === ME && owner(m['B/Gt']) === OTHER && slfOps(E).length === 0, '却下：状態は Rejected、理由は消え、登録は残る（枠・操作記録は不変）');
  await page.locator('#self-release-requests tbody tr', { hasText: 'もう一度申請します' }).locator('button:has-text("承認して取り消す")').click();
  await page.waitForFunction(() => !document.querySelector('#self-release-requests')?.textContent.includes('もう一度申請します'));
  const ap = reqs(E).find(x => x.Target === m['A/Vo'] && x.Status !== 'Cancelled') || {};
  const op = slfOps(E), au = rows("SELECT Action, ActorId FROM Audits WHERE Action = 'SongPartReleased' AND EntityId LIKE ?", '%' + m['A/Vo'] + '%');
- check(ap.Status === 'Approved' && ap.Reason === '' && owner(m['A/Vo']) === null && owner(m['B/Gt']) === ME && op.length === 1 && op[0].Kind === 'Release' && op[0].SubjectId === ME, '承認：その枠だけが空き、Approved・理由消去・操作記録（Release）が1件');
+ check(ap.Status === 'Approved' && ap.Reason === '' && owner(m['A/Vo']) === null && owner(m['B/Gt']) === OTHER && op.length === 1 && op[0].Kind === 'Release' && op[0].SubjectId === OTHER, '承認：その枠だけが空き、Approved・理由消去・操作記録（Release）が1件');
  check(get('SELECT COUNT(*) AS c FROM Messages').c >= inboxBefore + 2, '承認・却下の結果を申請者の受信箱へ入れる');
  asNormal();
  assign(ev, m['B/Gt'], null);
@@ -291,6 +296,19 @@ async function body({ page, context, base, check, database }) {
   await page.waitForSelector('#approval-notice');
   const st = get('SELECT Status, Reason, DecidedBy FROM SelfReleaseRequests WHERE Id = ?', ID);
   check(st.Status === 'Approved' && st.Reason === '' && st.DecidedBy === ME && await page.locator('#approval-list .approval-open[data-id="' + ID + '"]').count() === 0, 'ボックスから承認でき、申請は承認済み（理由は消去）になり一覧から消える');
+  // 自分自身の申請：一覧には出るが、承認も却下もできない（ボタンを出さず、サーバーも409 selfDecision）。
+  {
+   const OWN = 'sr-box-request-own';
+   sql.prepare('INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)').run(OWN, E, ME, 'spectator', '自分の合成の理由', 'Pending', now - 25);
+   await page.reload(); await page.waitForSelector('#approval-list');
+   const ownApi = (await apiGet('/api/ui/administration/approvals')).items.find(x => x.id === OWN);
+   await page.locator('#approval-list .approval-open[data-id="' + OWN + '"]').click(); await page.locator('#approval-dialog').waitFor();
+   check(ownApi && ownApi.own === true && await page.locator('#approval-dialog [data-decision]').count() === 0 && await page.locator('#approval-dialog [data-self-decision="blocked"]').count() === 1, '自分自身の取り消しの申請は、承認待ちボックスのモーダルに承認・却下を出さず断りの文だけを出す');
+   const dr = await apiPost('/api/ui/events/' + E + '/my-release-requests/' + OWN + '/decision', { approve: true }), direct = { s: dr.status(), b: await dr.json().catch(() => null) };
+   check(direct.s === 409 && direct.b && direct.b.code === 'selfDecision' && get('SELECT Status FROM SelfReleaseRequests WHERE Id = ?', OWN).Status === 'Pending', '直接APIを呼んでも自分の申請は判断できない（409 selfDecision・申請は確認待ちのまま）');
+   sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = ?").run(OWN);
+   await page.keyboard.press('Escape');
+  }
   // 担当管理者（全体管理者でない）：自分が担当するイベントの取り消しの申請だけが見える。
   const ID2 = 'sr-box-request-2';
   sql.prepare("INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)").run(ID2, E, OTHER, 'spectator', '二件目の理由', 'Pending', now - 20);

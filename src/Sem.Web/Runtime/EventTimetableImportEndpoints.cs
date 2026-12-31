@@ -34,6 +34,11 @@ public static class EventTimetableImportEndpoints
             try { await SheetPreview(c, id, service, fetcher, antiforgery, settings); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(EventCreationEndpoints.Policy);
+        app.MapGet("/api/ui/events/{id}/timetable/import/options", async (HttpContext c, string id, EventTimetableImportService service) =>
+        {
+            try { await Options(c, id, service); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(EventDetailEndpoints.ReadPolicy);
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
@@ -203,5 +208,24 @@ public static class EventTimetableImportEndpoints
         var properties = root.EnumerateObject().ToArray();
         if (properties.Length != 1 || properties[0].Name != "csv" || properties[0].Value.ValueKind != JsonValueKind.String) throw new EventTimetableInputException("body");
         return properties[0].Value.GetString()!;
+    }
+
+    /// <summary>取込モーダルが公開Spreadsheet URLの欄を出すかを決めるための読取（QRQ17＝A）。権限(401/404)だけを見て、取得口の有効／無効（運用者の設定）だけを返す。DBは書かず、Googleへは接続しない。</summary>
+    static async Task Options(HttpContext c, string id, EventTimetableImportService service)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (c.Request.QueryString.HasValue) { await Error(c, StatusCodes.Status400BadRequest, "クエリ文字列は使用できません。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        switch (await service.AuthorizeAsync(session, id, c.RequestAborted))
+        {
+            case EventImportStatus.Ok: break;
+            case EventImportStatus.Unauthorized: await Error(c, StatusCodes.Status401Unauthorized, Unauthenticated); return;
+            case EventImportStatus.NotFound: await Error(c, StatusCodes.Status404NotFound, NotFound); return;
+            default: await Error(c, StatusCodes.Status500InternalServerError, Failed); return;
+        }
+        var o = c.RequestServices.GetRequiredService<IOptions<EventAdminOptions>>().Value;
+        await c.Response.WriteAsJsonAsync(new { sheetImportEnabled = o.SheetImportEnabled }, c.RequestAborted);
     }
 }

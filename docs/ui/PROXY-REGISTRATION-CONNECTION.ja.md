@@ -18,7 +18,7 @@ POSTのみ・クエリ文字列は400・`Cache-Control: no-store`・`JsonPostBou
 
 ## `POST /api/ui/events/{id}/proxy/registrations`
 
-本文（5項目だけ。全て必須。余分・重複・欠落は400 `body`）：
+本文（次の5項目が必須。任意は下記の `partException` だけ。余分・重複・欠落は400 `body`）：
 
 ```json
 {"operationId":"<GUID>","subjectId":"<対象者のユーザーID>","phaseId":"<画面が見ていたフェーズID>","reason":"<理由 1〜500字>","slotIds":["<枠ID>", "…"]}
@@ -40,6 +40,12 @@ POSTのみ・クエリ文字列は400・`Cache-Control: no-store`・`JsonPostBou
 ### 通常規則を回避させない
 
 登録コアは本人の登録と同じ：フェーズ照合・Custom中のみ（受付期間外は管理者でも409 `phaseClosed`）・兼務・人数上限（観覧→演奏の切替は人数を増やさない）・曲数上限（**対象者の既存の登録も数える**）・条件付き更新（`AssignedUserId IS NULL`・行数確認）・観覧の解除・参加状態の版。判定は `BEGIN IMMEDIATE` の1トランザクション内で再計算するため、本人が同時に自分で登録しても同じ枠は1名だけ。
+
+### 兼務の例外（QRQ19・F06）
+
+任意項目 `partException`（真偽。型違いは400 `partException`、省略は偽）を `true` にすると、**同じ曲の兼務の制限だけ**を外して登録する（楽器2つ、声2つ、3つ目など）。曲数・人数・先着・フェーズ・権限・通知の強制は変わらない。理由は必須のまま。`RequestHash` にも束縛するので、例外の有無だけが違う再利用は409 `operationId`。監査の Detail は、制限を超えた曲の枠だけ「空き→登録（兼務の例外）」になる（制限内の枠は従来どおり）。自分自身は対象にできない（400 `subjectId`。QEX2の回答待ち）。
+
+画面は、409 `compatibility` を受けたあとだけ、確認ダイアログに「兼務の例外として登録する」のチェック（`#proxy-part-exception`）を出す。本人からの申請と管理者の承認は、続くPRで作る。
 
 ### 冪等
 
