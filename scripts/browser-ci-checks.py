@@ -28,7 +28,8 @@ class BrowserCiChecks(unittest.TestCase):
         main, dotnet = head.split('  integration-checks-dotnet:\n', 1)
         # migration自動化で Hosting 検査が増え、main側は約11分で12分に届いたため20分（PR③）。
         # dotnet側は成功でも約14〜17分になり、16分を超えて取消されたため25分（#399）。
-        for job, limit in ((main, 20), (dotnet, 25)):
+        # main側も遅いrunnerで13〜20分に達し、20分で打ち切られたため30分（統合PR）。
+        for job, limit in ((main, 30), (dotnet, 25)):
             self.assertIn(f'    timeout-minutes: {limit}\n', job)
             self.assertNotIn('needs:', job)
             self.assertNotIn('continue-on-error', job)

@@ -93,8 +93,8 @@ public static class EventQuestionEditRules
             var disabled = Flag(F("disabled"), "disabled");
             var isPublic = Flag(F("public"), "public");
             var publicText = Flag(F("publicText"), "publicText");
-            // 保存モデルのCHECK（PublicText=0 OR (Type='Text' AND Public=1)）と同じ条件。
-            if (publicText && !(type == "Text" && isPublic)) throw new EventQuestionInputException("publicText");
+            // 保存モデルのCHECK（PublicText=0 OR Type='Text'）と同じ条件。本文の公開は集計の公開と別に選べる（QRQ15）。
+            if (publicText && type != "Text") throw new EventQuestionInputException("publicText");
             items.Add(new QuestionInput(id, text, type, required, disabled, isPublic, publicText));
         }
         if (items.Where(i => i.Id is not null).Select(i => i.Id).Distinct(StringComparer.Ordinal).Count() != items.Count(i => i.Id is not null)) throw new EventQuestionInputException("questionId");

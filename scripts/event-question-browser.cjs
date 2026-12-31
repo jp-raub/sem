@@ -144,15 +144,15 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#add-question').click(); await page.waitForSelector('#dialog-body [name=text]');
  check(await page.locator('#dialog-title').textContent() === '設問を追加' && await field('type').inputValue() === 'YesNo' && await field('type').isEnabled() && !(await field('Public').isChecked()) && !(await field('required').isChecked()) && await field('PublicText').isDisabled() && await page.locator('#modal-submit').textContent() === '下書きに反映', '新規設問の初期値：YES/NO・任意・非公開・本文公開は選べない');
  await field('type').selectOption('Text');
- check(await field('PublicText').isDisabled(), '自由記述でも、集計を公開しなければ本文公開は選べない');
+ check(await field('PublicText').isEnabled(), '自由記述なら、集計を公開しなくても本文公開を選べる（QRQ15：集計の公開と別）');
  await setBox('Public', true); await setBox('PublicText', true);
- check(await field('PublicText').isEnabled() && await field('PublicText').isChecked(), '自由記述かつ集計公開のときだけ本文公開を選べる');
+ check(await field('PublicText').isEnabled() && await field('PublicText').isChecked(), '自由記述では集計公開と本文公開を一緒に選べる');
  await setBox('Public', false);
- check(await field('PublicText').isDisabled() && !(await field('PublicText').isChecked()), '集計の公開を外すと本文公開は連動して無効＋OFFになる');
+ check(await field('PublicText').isEnabled() && await field('PublicText').isChecked() && !(await field('Public').isChecked()), '集計の公開を外しても本文公開はそのまま（連動しない。QRQ15）');
  await setBox('Public', true); await setBox('PublicText', true); await field('type').selectOption('YesNo');
  check(await field('PublicText').isDisabled() && !(await field('PublicText').isChecked()), 'YES/NOへ変えると本文公開は連動して無効＋OFFになる');
  await field('text').fill(SECRET + '新規YN'); await field('type').selectOption('Text'); await setBox('Public', true); await setBox('PublicText', true); await setBox('required', true); await apply();
- check((await texts()).at(-1) === SECRET + '新規YN' && (await item(SECRET + '新規YN').locator('small').textContent()).includes('集計・本文を公開') && (await item(SECRET + '新規YN').locator('small').textContent()).includes('新規（未保存）'), '追加は末尾へ下書きとして並ぶ（新規は未保存と表示）');
+ check((await texts()).at(-1) === SECRET + '新規YN' && (await item(SECRET + '新規YN').locator('small').textContent()).includes('集計を公開・本文を公開') && (await item(SECRET + '新規YN').locator('small').textContent()).includes('新規（未保存）'), '追加は末尾へ下書きとして並ぶ（新規は未保存と表示）');
  await addQ({ text: SECRET + '新規既定' });
  check((await item(SECRET + '新規既定').locator('small').textContent()).includes('YES / NO') && (await item(SECRET + '新規既定').locator('small').textContent()).includes('任意') && (await item(SECRET + '新規既定').locator('small').textContent()).includes('非公開'), '既定のまま追加すると YES/NO・任意・非公開（集計は初期値が非公開）');
  check((await dirtyText()).includes('設問に未保存の変更があります') && await page.locator('#commit-edit').isEnabled() && qPosts() === P0 && guard(E1) === baseGuard, '追加は下書きだけ（POSTなし・DB不変）で、編集barに未保存を表示');
@@ -164,11 +164,11 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await item(SECRET + 'B').locator('[data-question-edit]').click(); await page.waitForSelector('#dialog-body [name=text]');
  check(await field('PublicText').isEnabled() && !(await field('PublicText').isChecked()) && await field('Public').isChecked(), '既存の自由記述（集計公開）では本文公開を選べる（初期値は本文非公開）');
  await setBox('PublicText', true); await apply();
- check((await item(SECRET + 'B').locator('small').textContent()).includes('集計・本文を公開'), '本文の公開を下書きへ反映');
+ check((await item(SECRET + 'B').locator('small').textContent()).includes('集計を公開・本文を公開'), '本文の公開を下書きへ反映');
  await item(SECRET + 'B').locator('[data-question-edit]').click(); await page.waitForSelector('#dialog-body [name=text]'); await setBox('Public', false);
- check(await field('PublicText').isDisabled() && !(await field('PublicText').isChecked()), '既存設問でも集計の公開を外すと本文公開は連動して無効＋OFF');
+ check(await field('PublicText').isEnabled() && await field('PublicText').isChecked(), '既存設問でも集計の公開を外して本文公開はそのまま（連動しない。QRQ15）');
  await apply();
- check((await item(SECRET + 'B').locator('small').textContent()).includes('非公開') && !(await item(SECRET + 'B').locator('small').textContent()).includes('本文'), '集計を非公開にすると本文も非公開の下書きになる');
+ check((await item(SECRET + 'B').locator('small').textContent()).includes('本文を公開') && !(await item(SECRET + 'B').locator('small').textContent()).includes('集計を公開'), '集計を非公開にしても、本文の公開だけが下書きに残る（QRQ15）');
  // 使用停止／再開・並べ替え・削除
  await item(SECRET + 'C').locator('[data-question-toggle]').click();
  check(await item(SECRET + 'C').locator('[data-question-toggle]').textContent() === '再開' && (await item(SECRET + 'C').locator('small').textContent()).includes('停止中'), '使用停止は下書きで「再開」に切り替わり、停止中と表示');
@@ -276,7 +276,7 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  };
  await bad('text', '質問文は1〜200文字', b => { b.questions.at(-1).text = ''; });
  await bad('type', '回答形式を確認', b => { b.questions[0].type = b.questions[0].type === 'Text' ? 'YesNo' : 'Text'; });
- await bad('publicText', '本文の公開は、自由記述で集計を公開', b => { b.questions.at(-1).publicText = true; });
+ await bad('publicText', '本文の公開は、自由記述の設問だけ', b => { b.questions.at(-1).publicText = true; });
  await bad('count', '設問は合計50件まで', b => { for (let i = 0; i < 50; i++) b.questions.push({ id: null, text: 't' + i, type: 'YesNo', required: false, disabled: false, public: false, publicText: false }); });
  await bad('questionId', '設問の指定を確認', b => { b.questions.shift(); });
  await bad('body', '入力内容を確認', b => { b.extra = 1; });
