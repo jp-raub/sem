@@ -223,11 +223,10 @@ static class PhaseChecks
         v = Ver(renamed.Json());
         // 固定フェーズへの手動切替（非表示→PhaseKind=Hidden。参加登録の履歴は戻さない）。
         var toHidden = await m.Post(Path(E1), Req(v, "manual", activeId: E1 + ":hidden", custom: Existing(renamed.Json())));
-        Check(toHidden.Code == 200 && Eff(toHidden.Json()) == E1 + ":hidden", "手動で非表示へ");
-        await h.Db(async d => Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)) is { PhaseKind: "Hidden", ManualPhaseOverride: true, HasEverRegistrationPhase: true }, "手動の非表示：PhaseKind=Hidden・履歴はtrueのまま"));
-        await Invariant(h, E1, "手動・非表示");
-        v = Ver(toHidden.Json());
-        var toView = await m.Post(Path(E1), Req(v, "manual", activeId: E1 + ":view", custom: Existing(toHidden.Json())));
+        Check(toHidden.Code == 409 && Code(toHidden) == "published", "一度公開（有効なフェーズが非表示以外）したイベントは、手動でも非表示へ戻せない（409 published）");
+        await h.Db(async d => Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)) is { PhaseKind: "View", ManualPhaseOverride: true, HasEverRegistrationPhase: true }, "拒否では何も書かない：PhaseKind=View・手動・履歴はtrueのまま"));
+        await Invariant(h, E1, "手動・非表示を拒否した後");
+        var toView = await m.Post(Path(E1), Req(v, "manual", activeId: E1 + ":view", custom: Existing(renamed.Json())));
         await h.Db(async d => Check((await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == E1)).PhaseKind == "View", "手動の閲覧：PhaseKind=View"));
         Check(toView.Code == 200, "手動で閲覧へ"); v = Ver(toView.Json());
         // 新規フェーズをkeyで指して同時に有効化。
@@ -248,15 +247,17 @@ static class PhaseChecks
         Check(pf == await PhaseFp(h, E1) && Diff(c0, await Counts(h)) == "", "409では何も書かない");
 
         // 有効でない行は論理削除できる：DeletedAt・IsActive=0・行は残る・編集用読取から消える。
-        var toAuto = await m.Post(Path(E1), Req(v, "auto", custom: Existing(byKey.Json())));
-        Check(toAuto.Code == 200 && toAuto.Json().GetProperty("mode").GetString() == "auto" && toAuto.Json().GetProperty("activeId").ValueKind == JsonValueKind.Null && Eff(toAuto.Json()) == E1 + ":hidden", "自動判定へ戻す：mode=auto・有効は日時による判定（開始前＝非表示）");
+        // 公開中（手動で有効なカスタムがある）イベントを自動判定へ戻すと、開始前は非表示になる結果なので拒否する（一度公開したら非表示へ戻さない）。
+        var toAutoRejected = await m.Post(Path(E1), Req(v, "auto", custom: Existing(byKey.Json())));
+        Check(toAutoRejected.Code == 409 && Code(toAutoRejected) == "published", "公開中のイベントを自動判定へ戻すと、開始前は非表示になるため409（published）");
+        var toAuto = byKey;
         await h.Db(async d =>
         {
             var e = await d.SessionEvents.AsNoTracking().Include(x => x.Phases).SingleAsync(x => x.Id == E1);
-            Check(!e.ManualPhaseOverride && e.PhaseKind == "Hidden" && e.HasEverRegistrationPhase && e.Phases.Count(p => p.IsActive) == 1 && e.Phases.Single(p => p.IsActive).Id == E1 + ":hidden", "自動：ManualPhaseOverride=false・有効は1行（判定結果のキャッシュ）・PhaseKind=Hidden・履歴はtrueのまま");
-            Check(await d.Audits.AsNoTracking().CountAsync(x => x.Action == "PhaseAutoEvaluated" && x.EntityId == E1) == 1, "自動へ戻した監査 PhaseAutoEvaluated");
+            Check(e.ManualPhaseOverride && e.PhaseKind == "View" && e.HasEverRegistrationPhase && e.Phases.Count(p => p.IsActive) == 1, "拒否では何も書かない：手動のまま・有効は1行・履歴はtrueのまま");
+            Check(await d.Audits.AsNoTracking().CountAsync(x => x.Action == "PhaseAutoEvaluated" && x.EntityId == E1) == 0, "拒否では監査 PhaseAutoEvaluated を書かない");
         });
-        await Invariant(h, E1, "自動へ戻した後"); v = Ver(toAuto.Json());
+        await Invariant(h, E1, "自動を拒否した後"); v = Ver(toAuto.Json());
 
         // 既存の割当・登録操作の参照を持つフェーズも論理削除できて、参照は残る。
         await h.Db(async d =>
@@ -560,9 +561,9 @@ static class PhaseChecks
         await SetNow(DateTimeOffset.Parse("2030-06-20T00:00:00Z"));
         ebCur = await Ed(a, EB);
         var ebMan = await a.Post(Path(EB), Req(Ver(ebCur), "manual", activeId: hid, custom: Existing(ebCur)));
-        Check(ebMan.Code == 200 && Eff(ebMan.Json()) == hid && Eff(await Ed(a, EB)) == hid, "手動の非表示は、Bの有効期間でも非表示のまま");
+        Check(ebMan.Code == 409 && Code(ebMan) == "published" && Eff(await Ed(a, EB)) == B, "Bの有効期間（公開中）に手動で非表示にしようとしても409（published）で、有効なままBのまま");
         await SetNow(DateTimeOffset.Parse("2030-12-01T00:00:00Z"));
-        Check(Eff(await Ed(a, EB)) == hid, "手動は時刻が進んでも変わらない");
+        Check(Eff(await Ed(a, EB)) != hid, "公開中は時刻が進んでも、非表示へ戻らない");
         // 保存済みの有効行の削除は、時刻経過で有効になった行（自動）にも効く。
         await SetNow(DateTimeOffset.Parse("2030-06-20T00:00:00Z"));
         ebCur = await Ed(a, EB);
@@ -595,7 +596,7 @@ static class PhaseChecks
         var hideReq = await a.Post(Path(E2), Req(Ver(await Ed(a, E2)), "manual", activeId: E2 + ":view"));
         Check(hideReq.Code == 200 && (await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "手動で閲覧にすると一般利用者の一覧にも出る");
         var hide2 = await a.Post(Path(E2), Req(Ver(hideReq.Json()), "manual", activeId: E2 + ":hidden"));
-        Check(hide2.Code == 200 && !(await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "手動で非表示へ戻すと一般利用者の一覧から消える");
+        Check(hide2.Code == 409 && Code(hide2) == "published" && (await g.Get("/api/ui/events")).Json().GetProperty("events").EnumerateArray().Any(x => x.GetProperty("id").GetString() == E2), "公開中のイベントを手動で非表示へ戻そうとしても409（published）で、一般利用者の一覧に残る");
 
         // ---- 境界：CSRF・Origin・クエリ・本文上限・Content-Type・method ---------------------------------------
         edNow = await Ed(m, E1); v = Ver(edNow); ex = Existing(edNow);
@@ -624,12 +625,11 @@ static class PhaseChecks
             knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
             var e2b = await Ed(m, E1);
             var toHiddenD = await m.Post(Path(E1), Req(Ver(e2b), "manual", activeId: E1 + ":hidden", custom: Existing(e2b)));
-            Check(toHiddenD.Code == 200 && (await NewDetails("PhaseActivated")).SingleOrDefault() == "有効フェーズ：閲覧 → 非表示", "手動のまま有効フェーズだけ変えるときはモードを書かない");
+            Check(toHiddenD.Code == 409 && Code(toHiddenD) == "published" && (await NewDetails("PhaseActivated")).Count == 0, "公開中に非表示へ戻す保存は拒否され、監査も書かない");
             knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();
             var e3 = await Ed(m, E1);
             var back = await m.Post(Path(E1), Req(Ver(e3), "auto", custom: Existing(e3)));
-            var autoDetail = (await NewDetails("PhaseAutoEvaluated")).SingleOrDefault();
-            Check(back.Code == 200 && autoDetail is not null && autoDetail.StartsWith("モード：手動 → 自動判定；有効フェーズ：", StringComparison.Ordinal), "自動判定へ戻す Detail：" + autoDetail);
+            Check(back.Code == 409 && Code(back) == "published" && (await NewDetails("PhaseAutoEvaluated")).Count == 0, "公開中に自動判定へ戻す結果が非表示なら拒否し、監査も書かない");
             // 長大な名称（100字）は40字＋「…」に切り詰める。名称変更は旧→新。
             var e4 = await Ed(m, E1); var longName = new string('あ', 100);
             knownIds = (await h.Db(d => d.Audits.AsNoTracking().Select(x => x.Id).ToListAsync())).ToHashSet();

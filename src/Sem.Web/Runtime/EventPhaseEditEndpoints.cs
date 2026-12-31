@@ -20,6 +20,7 @@ public static class EventPhaseEditEndpoints
     const string Failed = "保存できませんでした。時間をおいて再度お試しください。";
     const string VersionConflict = "フェーズは他の操作で更新されています。最新の内容を読み込み直して確認してください。";
     const string ActiveConflict = "有効なフェーズは削除できません。先に有効なフェーズを切り替えてください。";
+    const string PublishedConflict = "一度公開したイベントは、非表示に戻せません。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。フェーズの内容を確認してから開き直してください。";
 
     public static void MapSemEventPhases(this WebApplication app)
@@ -105,6 +106,7 @@ public static class EventPhaseEditEndpoints
                     {
                         "operationId" => new { error = OperationConflict, code = (string?)r.Code, currentVersion = (string?)null },
                         "active-phase" => new { error = ActiveConflict, code = (string?)r.Code, currentVersion = (string?)null },
+                        "published" => new { error = PublishedConflict, code = (string?)r.Code, currentVersion = (string?)null },
                         _ => new { error = VersionConflict, code = (string?)r.Code, currentVersion = r.CurrentVersion }
                     }, c.RequestAborted);
                     break;

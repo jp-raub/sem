@@ -384,6 +384,8 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         // 有効行はちょうど1つ：手動は選んだ行、自動は反映後の判定結果（保存時点のキャッシュ）。
         foreach (var p in remaining) p.IsActive = p.Id == effective.Id;
         var effectiveKind = effective.Kind;
+        // 一度公開（有効なフェーズが非表示以外）したイベントは、非表示へ戻さない（手動で非表示を有効にする・自動判定へ戻した結果が非表示になる、のどちらも断る）。何も書かない。
+        if (savedEffective.Kind != "Hidden" && effective.Kind == "Hidden") throw new Abort(new(EventPhaseStatus.Conflict, CurrentVersion: currentVersion, Code: "published"));
         var hasRegistration = effective.Kind == "Custom" && effective.MaxPicks != 0;
 
         // ---- 反映。IsActive の部分一意索引のため、先に全行の有効を外してから最後に1行だけ立てる。
