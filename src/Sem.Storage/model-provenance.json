@@ -363,7 +363,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "116b68189247e802571d0cc8e76819d08e1947927580e60628d8ba7225ec2c03"
+      "sha256": "4dc9a0a62792d9a71cccbb3912997ff53033eb79b29e0809ef529c0393906ce1"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -868,7 +868,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "182595db68fba4733e96694d7d49d78adf6ff7465d51c791f9617f05365b93e4"
+      "sha256": "a929e710047e6e0aadae56562ca99122b5b0964a66f98e0122fbd20a4e403d3c"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1224,6 +1224,16 @@
       "path": "Data/Migrations/20261231192201_AddCheckinShortCode.Designer.cs",
       "source": "Data/Migrations/20261231192201_AddCheckinShortCode.Designer.cs",
       "sha256": "aec82f234a31afcdb6f7ea9f306ce103c3fdb69b8282b4c361fb8d81f069a36c"
+    },
+    {
+      "path": "Data/Migrations/20261231192407_RelaxEventQuestionPublicText.cs",
+      "source": "Data/Migrations/20261231192407_RelaxEventQuestionPublicText.cs",
+      "sha256": "3b5951b23561ba66e3f94ca6687f5448d1adeaa18c75b796b6a7d702d8ccdfd1"
+    },
+    {
+      "path": "Data/Migrations/20261231192407_RelaxEventQuestionPublicText.Designer.cs",
+      "source": "Data/Migrations/20261231192407_RelaxEventQuestionPublicText.Designer.cs",
+      "sha256": "a660d324f6871ef0afa1c31e20bfe304325d1061868d491c0ee94ae46572f84c"
     }
   ],
   "migrationIds": [
@@ -1310,7 +1320,8 @@
     "20261230235318_AddAccountMailSchema",
     "20261231031224_AddEventPhaseNotices",
     "20261231063548_AddRegistrationMailItems",
-    "20261231192201_AddCheckinShortCode"
+    "20261231192201_AddCheckinShortCode",
+    "20261231192407_RelaxEventQuestionPublicText"
   ],
   "postBaselineChanges": [
     {
@@ -1837,6 +1848,17 @@
       ],
       "changedModelFiles": [
         "Models/Core/EventParticipantQr.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231192407_RelaxEventQuestionPublicText",
+      "reason": "設問の「本文の公開」を、「集計の公開」と別に選べるようにする（QRQ15）。いまのCHECK（PublicText=0 OR (Type='Text' AND Public=1)）は本文の公開に集計の公開を要求するため、集計は非公開のまま自由記述の本文だけを公開する指定を保存できない。条件を「PublicText=0 OR Type='Text'」へ緩める。緩めるだけで、既存の行はすべて新しい条件を満たす。",
+      "added": [
+        "CHECK CK_EventQuestions_PublicText を「PublicText=0 OR Type='Text'」へ変更（表 EventQuestions の再作成。列・行・FK は変えない）"
+      ],
+      "changedModelFiles": [
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

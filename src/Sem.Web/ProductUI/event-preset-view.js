@@ -19,7 +19,7 @@ window.SemEventPresetView=(()=>{
   name:'フェーズ名は1〜100字で入力してください（改行・制御文字は使えません）。',duplicate:'フェーズ名が重複しています（大文字・小文字の違いは同じ名前として扱います）。',
   maxPicks:'参加枠は -1（無制限）または0〜999の整数で入力してください。',count:'登録できる件数の上限を超えています。',
   text:'設問文は1〜200字で入力してください（改行・制御文字は使えません）。',type:'設問の種類を選んでください。',
-  publicText:'本文の公開は、種類が「自由記述」で集計も公開する設問だけ選べます。',
+  publicText:'本文の公開は、種類が「自由記述」の設問だけ選べます（集計の公開とは別に選べます）。',
   defaultPrepSeconds:'準備時間は0〜86400秒の整数で入力してください。',clockFormat:'時計の表示形式を選んでください。',durationFormat:'所要時間の表示形式を選んでください。',songIcon:'曲のアイコンを選んでください。'
  };
  const UNKNOWN='保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。';
@@ -65,7 +65,7 @@ window.SemEventPresetView=(()=>{
  // ---- 下書き・送信内容 ----
  const toDraft=(k,s)=>k==='timetable'?clone(s.settings):s.items.map(x=>({...x}));
  const wire=(k,d)=>k==='phases'?d.map(p=>({name:String(p.name).trim(),maxPicks:Number(p.maxPicks)}))
-  :k==='questions'?d.map(q=>({text:String(q.text).trim(),type:q.type,required:!!q.required,public:!!q.public,publicText:q.type==='Text'&&!!q.public&&!!q.publicText}))
+  :k==='questions'?d.map(q=>({text:String(q.text).trim(),type:q.type,required:!!q.required,public:!!q.public,publicText:q.type==='Text'&&!!q.publicText}))
   :{defaultPrepSeconds:Number(d.defaultPrepSeconds),roundStarts:!!d.roundStarts,clockFormat:d.clockFormat,durationFormat:d.durationFormat,songIcon:d.songIcon};
  const baseWire=(k,s)=>JSON.stringify(wire(k,toDraft(k,s)));
  const dirty=k=>{const st=state[k];return st.draft!==null&&JSON.stringify(wire(k,st.draft))!==baseWire(k,st.base);};
@@ -97,7 +97,7 @@ window.SemEventPresetView=(()=>{
   const {esc}=ctx,d=st.draft,lock=st.busy||st.unknown?' disabled':'';
   const move=(i,dir,dis)=>`<button type="button" class="compact" data-act="move" data-i="${i}" data-dir="${dir}" aria-label="${dir<0?'上へ':'下へ'}"${dis||lock?' disabled':''}>${dir<0?'↑':'↓'}</button>`;
   if(k==='phases')return `<div class="table-wrap"><table><thead><tr><th>フェーズ名</th><th>参加枠（-1＝無制限／0＝登録を受けない）</th><th>操作</th></tr></thead><tbody>${d.map((p,i)=>`<tr><td><input data-f="name" data-i="${i}" maxlength="${PHASE_NAME_MAX}" value="${esc(p.name)}" aria-label="フェーズ名 ${i+1}"${lock}></td><td><input data-f="maxPicks" data-i="${i}" type="number" min="-1" max="999" step="1" value="${esc(String(p.maxPicks))}" aria-label="参加枠 ${i+1}"${lock}></td><td><div class="actions">${move(i,-1,i===0)}${move(i,1,i===d.length-1)}<button type="button" class="compact danger" data-act="del" data-i="${i}" aria-label="フェーズ ${i+1} を削除"${lock}>削除</button></div></td></tr>`).join('')}</tbody></table></div>${d.length===0?'<p class="tiny muted" data-empty>追加するフェーズはありません。</p>':''}<button type="button" class="compact" data-act="add"${d.length>=PHASE_MAX||lock?' disabled':''}>＋ フェーズを追加</button>`;
-  if(k==='questions')return `<div class="table-wrap"><table><thead><tr><th>設問</th><th>種類</th><th>必須</th><th>集計の公開</th><th>本文の公開</th><th>操作</th></tr></thead><tbody>${d.map((q,i)=>`<tr><td><input data-f="text" data-i="${i}" maxlength="${QUESTION_TEXT_MAX}" value="${esc(q.text)}" aria-label="設問文 ${i+1}"${lock}></td><td><select data-f="type" data-i="${i}" aria-label="種類 ${i+1}"${lock}><option value="YesNo"${q.type==='YesNo'?' selected':''}>はい／いいえ</option><option value="Text"${q.type==='Text'?' selected':''}>自由記述</option></select></td><td><input type="checkbox" data-f="required" data-i="${i}" aria-label="必須 ${i+1}"${q.required?' checked':''}${lock}></td><td><input type="checkbox" data-f="public" data-i="${i}" aria-label="集計の公開 ${i+1}"${q.public?' checked':''}${lock}></td><td><input type="checkbox" data-f="publicText" data-i="${i}" aria-label="本文の公開 ${i+1}"${q.publicText&&q.type==='Text'&&q.public?' checked':''}${q.type==='Text'&&q.public&&!lock?'':' disabled'}></td><td><div class="actions">${move(i,-1,i===0)}${move(i,1,i===d.length-1)}<button type="button" class="compact danger" data-act="del" data-i="${i}" aria-label="設問 ${i+1} を削除"${lock}>削除</button></div></td></tr>`).join('')}</tbody></table></div>${d.length===0?'<p class="tiny muted" data-empty>設問はありません。</p>':''}<button type="button" class="compact" data-act="add"${d.length>=QUESTION_MAX||lock?' disabled':''}>＋ 設問を追加</button>`;
+  if(k==='questions')return `<div class="table-wrap"><table><thead><tr><th>設問</th><th>種類</th><th>必須</th><th>集計の公開</th><th>本文の公開</th><th>操作</th></tr></thead><tbody>${d.map((q,i)=>`<tr><td><input data-f="text" data-i="${i}" maxlength="${QUESTION_TEXT_MAX}" value="${esc(q.text)}" aria-label="設問文 ${i+1}"${lock}></td><td><select data-f="type" data-i="${i}" aria-label="種類 ${i+1}"${lock}><option value="YesNo"${q.type==='YesNo'?' selected':''}>はい／いいえ</option><option value="Text"${q.type==='Text'?' selected':''}>自由記述</option></select></td><td><input type="checkbox" data-f="required" data-i="${i}" aria-label="必須 ${i+1}"${q.required?' checked':''}${lock}></td><td><input type="checkbox" data-f="public" data-i="${i}" aria-label="集計の公開 ${i+1}"${q.public?' checked':''}${lock}></td><td><input type="checkbox" data-f="publicText" data-i="${i}" aria-label="本文の公開 ${i+1}"${q.publicText&&q.type==='Text'?' checked':''}${q.type==='Text'&&!lock?'':' disabled'}></td><td><div class="actions">${move(i,-1,i===0)}${move(i,1,i===d.length-1)}<button type="button" class="compact danger" data-act="del" data-i="${i}" aria-label="設問 ${i+1} を削除"${lock}>削除</button></div></td></tr>`).join('')}</tbody></table></div>${d.length===0?'<p class="tiny muted" data-empty>設問はありません。</p>':''}<button type="button" class="compact" data-act="add"${d.length>=QUESTION_MAX||lock?' disabled':''}>＋ 設問を追加</button>`;
   const opt=(v,t,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(t)}</option>`;
   return `<div class="form-grid"><label><span class="compact-caption">曲パートの準備時間（秒）</span><input data-f="defaultPrepSeconds" type="number" min="0" max="${SECONDS_MAX}" step="1" value="${esc(String(d.defaultPrepSeconds))}"${lock}></label><label><span class="compact-caption">開始時間の丸め</span><select data-f="roundStarts"${lock}>${opt('true','あり',String(d.roundStarts))}${opt('false','なし',String(d.roundStarts))}</select></label><label><span class="compact-caption">時刻の表示形式</span><select data-f="clockFormat"${lock}>${opt('seconds','時:分:秒',d.clockFormat)}${opt('minutes','時:分',d.clockFormat)}</select></label><label><span class="compact-caption">所要時間の表示形式</span><select data-f="durationFormat"${lock}>${opt('units','分・秒の単位つき',d.durationFormat)}${opt('colon','コロン区切り',d.durationFormat)}</select></label></div>`;
  }
@@ -129,7 +129,7 @@ window.SemEventPresetView=(()=>{
   if(['required','public','publicText'].includes(f))row[f]=t.checked;
   else if(f==='maxPicks')row.maxPicks=t.value;else row[f]=t.value;
   touch(k);
-  if(k==='questions'&&(f==='type'||f==='public')){if(row.type!=='Text'||!row.public)row.publicText=false;return true;}
+  if(k==='questions'&&(f==='type'||f==='public')){if(row.type!=='Text')row.publicText=false;return true;}
   paintSave(k);return false;
  }
  // 入力中は再描画せず、保存ボタンの状態だけ更新する（フォーカスを保つ）。
