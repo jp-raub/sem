@@ -1,3 +1,4 @@
+using Sem.Web.Runtime.PushDelivery;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -51,9 +52,18 @@ public static class RegistrationMailItems
 /// <summary>観覧・取り消し申請の受付メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）だけ。氏名・他の利用者・URLは載せない。1通にまとめた分は <see cref="BusinessMailComposer.ComposeMixed"/>（件名「申し込み内容の変更のお知らせ」）で並べる。</summary>
 public static class RegistrationMailComposer
 {
-    public static OutgoingEmail Compose(string itemId, string kind, BusinessMailOutbox.Payload p)
+    /// <summary>既定文面（<paramref name="template"/>＝null）または編集文面で作る。展開できなければ現行の直書き文面へ倒す（送信は止めない）。</summary>
+    public static OutgoingEmail Compose(string itemId, string kind, BusinessMailOutbox.Payload p, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
-        if (p.Extra is { Length: > 0 }) return BusinessMailComposer.ComposeMixed(itemId, p, RegistrationMailItems.Line(kind)); // 種類の違う通知を1通にまとめたもの
+        if (p.Extra is { Length: > 0 }) return BusinessMailComposer.ComposeMixed(itemId, p, RegistrationMailItems.Line(kind), template, common); // 種類の違う通知を1通にまとめたもの
+        var (id, values) = MailTemplateValues.ForItem(kind, p);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(itemId, kind, p); return (l.Subject, l.TextBody); }, common);
+        return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, subject, body);
+    }
+
+    /// <summary>現行の直書き文面（退避先・既定文面の同一出力の基準）。</summary>
+    public static OutgoingEmail ComposeLegacy(string itemId, string kind, BusinessMailOutbox.Payload p)
+    {
         var (subject, did) = kind switch
         {
             RegistrationMailItems.SpectatorConfirmed => ("観覧が確定しました", "次のイベントの観覧が確定しました。"),

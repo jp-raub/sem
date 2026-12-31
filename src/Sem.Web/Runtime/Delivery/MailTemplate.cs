@@ -138,7 +138,8 @@ public sealed record MailTemplateDefinition(string Id, bool Editable, bool Html,
 public static class MailTemplateCatalog
 {
     public const string RegistrationAccepted = "registration.accepted", RegistrationReleased = "registration.released", ProxyRegister = "proxy.register", ProxyAnswers = "proxy.answers",
-        DigestDaily = "digest.daily", DigestDailyGlobal = "digest.daily.global", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice", UserNotice = "notice.user";
+        DigestDaily = "digest.daily", DigestDailyGlobal = "digest.daily.global", EventOpening = "event.opening", EventPreparation = "event.preparation", EventStart = "event.start", AdminNotice = "admin.notice", UserNotice = "notice.user",
+        SpectatorConfirmed = "spectator.confirmed", SpectatorWaiting = "spectator.waiting", SpectatorReleased = "spectator.released", ReleaseRequested = "release.requested", RegistrationMixed = "registration.mixed";
 
     /// <summary>認証まわりの通知（リンクなしの本人宛の知らせ）6種。リンクつき4種（join.verify・passkey.add.verify・email.change.verify・recovery.link）は再認証つきの次段で追加する。</summary>
     public const string JoinNotice = "join.notice", PasskeyAdded = "passkey.added", PasskeyDeleted = "passkey.deleted",
@@ -254,6 +255,23 @@ public static class MailTemplateCatalog
             "{{service_name}} アカウントの登録が完了しました",
             "{{service_name}} のアカウントの登録が完了しました。以降は、登録したパスキーでログインできます。\n",
             "心当たりがない場合は、管理者へ連絡してください。\n"),
+        // 観覧・取り消し申請の受付（QNT42＝A）。現行の直書きと同一出力。
+        Def(SpectatorConfirmed, Items(("event_title", EventTitle), ("event_when_line", Block())),
+            "【{{service_name}}】観覧が確定しました：{{event_title}}",
+            Intro + "次のイベントの観覧が確定しました。\n\nイベント：{{event_title}}\n{{event_when_line}}\n現在の状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(SpectatorWaiting, Items(("event_title", EventTitle), ("event_when_line", Block())),
+            "【{{service_name}}】キャンセル待ちを受け付けました：{{event_title}}",
+            Intro + "次のイベントの観覧のキャンセル待ちを受け付けました。\n\nイベント：{{event_title}}\n{{event_when_line}}\n現在の状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(SpectatorReleased, Items(("event_title", EventTitle), ("event_when_line", Block())),
+            "【{{service_name}}】観覧を取り消しました：{{event_title}}",
+            Intro + "次のイベントの観覧を取り消しました。\n\nイベント：{{event_title}}\n{{event_when_line}}\n現在の状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        Def(ReleaseRequested, Items(("event_title", EventTitle), ("event_when_line", Block())),
+            "【{{service_name}}】参加の取り消しを申請しました：{{event_title}}",
+            Intro + "次のイベントの参加の取り消しの申請を受け付けました。管理者の承認をお待ちください。\n\nイベント：{{event_title}}\n{{event_when_line}}\n現在の状況は {{service_name}} のイベントページで確認できます。\n", Safety),
+        // 種類が混ざる1通（QNT32〜35）。編集できるのは件名と前後の文だけ。変更の内容の並び（{{changes_block}}）はシステムが入れる必須の値。
+        Def(RegistrationMixed, Items(("event_title", EventTitle), ("event_when_line", Block()), ("changes_block", new MailTemplateItem(false, true, true))),
+            "【{{service_name}}】申し込み内容の変更のお知らせ：{{event_title}}",
+            Intro + "次のイベントの申し込み内容に、次の変更がありました。\n\nイベント：{{event_title}}\n{{event_when_line}}\n変更の内容：\n{{changes_block}}\n現在の状況は {{service_name}} のイベントページで確認できます。\n", Safety),
         // リンクつき4種（T30 ⑤ 段階B）。既定は現行の直書きと同一出力。
         Link(JoinVerify, "{{service_name}} メールアドレスの確認",
             "{{service_name}} への登録を受け付けました。\n\n次のリンクを開き、画面の案内に従ってメールアドレスの確認とパスキーの登録を進めてください。\n{{link}}\n",
@@ -306,6 +324,32 @@ public static class MailTemplateValues
         if (release && p.Reason.Length > 0) values["reason_block"] = "\n解除の理由：\n" + p.Reason + "\n";
         return (release ? MailTemplateCatalog.RegistrationReleased : MailTemplateCatalog.RegistrationAccepted, values);
     }
+
+    /// <summary>観覧・取り消し申請の受付の差し込み値（QNT42）。種類IDは1通にまとめたもの（<c>Extra</c> あり）なら <see cref="MailTemplateCatalog.RegistrationMixed"/>。</summary>
+    public static (string KindId, Dictionary<string, string> Values) ForItem(string kind, BusinessMailOutbox.Payload p, string? leaderLine = null)
+    {
+        var values = Base(p.Title);
+        if (When(p.At) is { } when) values["event_when_line"] = "開催日時：" + when + "\n";
+        if (p.Extra is { Length: > 0 })
+        {
+            var sb = new StringBuilder("・").Append(leaderLine).Append('\n');
+            foreach (var line in p.Extra) sb.Append('・').Append(line).Append('\n');
+            values["changes_block"] = sb.ToString();
+            return (MailTemplateCatalog.RegistrationMixed, values);
+        }
+        var id = kind switch
+        {
+            RegistrationMailItems.SpectatorConfirmed => MailTemplateCatalog.SpectatorConfirmed,
+            RegistrationMailItems.SpectatorWaiting => MailTemplateCatalog.SpectatorWaiting,
+            RegistrationMailItems.SpectatorReleased => MailTemplateCatalog.SpectatorReleased,
+            RegistrationMailItems.ReleaseRequested => MailTemplateCatalog.ReleaseRequested,
+            _ => throw new ArgumentException("kind")
+        };
+        return (id, values);
+    }
+
+    /// <summary>登録・解除の通知を1通にまとめたものか（<c>Extra</c> あり）。文面の種類IDを決めるために使う。</summary>
+    public static string BusinessKindId(string kind, BusinessMailOutbox.Payload p) => p.Extra is { Length: > 0 } ? MailTemplateCatalog.RegistrationMixed : ForBusiness(kind, p).KindId;
 
     static Dictionary<string, string> Proxy(Dictionary<string, string> values, BusinessMailOutbox.Payload p, string kindLabel, string? songsHeading)
     {
