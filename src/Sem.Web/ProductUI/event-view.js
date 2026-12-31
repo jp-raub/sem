@@ -3077,6 +3077,12 @@ window.SemEventView=(()=>{
   const s=c.subject;c.options.notice('観覧として代理申込み','');
   pxModal={ctx:c,kind:'spectate',verb:'申込み',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='spectate';pxModFill(pxModal);}
+ // 観覧のみの対象者の申込みを、理由つきで解除する（既存 POST /releases の spectators。本人へ解除の通知）。
+ function pxSpecRelOpen(){
+  const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||c.subject.selfState!=='spectator')return;
+  const s=c.subject;c.options.notice('観覧の申込みを解除','');
+  pxModal={ctx:c,kind:'release',spec:true,verb:'解除',subjectId:s.userId,name:s.displayName,label:'観覧のみの申込み',reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  d.dataset.proxyEdit='release';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
   const s=c.subject,x=s.slots.find(y=>y.slotId===slotId);if(!x)return;c.options.notice('登録を削除','');
@@ -3114,7 +3120,7 @@ window.SemEventView=(()=>{
       for(const x of g.parts){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',value:x.slotId,name:'ProxySlot'});cb.checked=m.picked.has(x.slotId);if(m.busy||m.locked)cb.disabled=true;cb.onchange=()=>{if(pxModal!==m)return;pxModKeep(m);pxModLimit(m);};l.append(cb,x.partName);row.append(l);}
       box.append(row);}
      nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));focus=m.unknown?null:'#proxy-pick-list input';}
-   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
    submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
@@ -3138,21 +3144,25 @@ window.SemEventView=(()=>{
   for(const x of b.results){if(!ckKeys(x,'slotId,status')||!want.has(x.slotId)||seen.has(x.slotId)||!Object.hasOwn(PX_RES,x.status))return false;seen.add(x.slotId);if(x.status==='registered')n++;}
   return n===b.registered;}
  function pxSpecOk(b,op,subjectId){return ckKeys(b,'operationId,subjectId,waitlisted')&&b.operationId===op&&b.subjectId===subjectId&&typeof b.waitlisted==='boolean';}
+ function pxSpecRelOk(b,op,userId){
+  if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.released!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
+  const x=b.results[0];if(!ckKeys(x,'kind,status,userId')||x.kind!=='spectator'||x.userId!==userId||!['removed','already'].includes(x.status))return false;
+  return b.removed===(x.status==='removed'?1:0);}
  function pxRelOk(b,op,slotId){
   if(!ckKeys(b,'operationId,released,removed,results')||b.operationId!==op||b.removed!==0||!Array.isArray(b.results)||b.results.length!==1)return false;
   const x=b.results[0];if(!ckKeys(x,'kind,slotId,status')||x.kind!=='slot'||x.slotId!==slotId||!['released','already'].includes(x.status))return false;
   return b.released===(x.status==='released'?1:0);}
  async function pxModRun(m,reason){
   const c=m.ctx;if(px!==c||pxModal!==m)return;
-  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans||m.kind==='spectate'?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
+  const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans||m.kind==='spectate'||m.spec?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const spec=m.kind==='spectate',sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const spec=m.kind==='spectate',sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,m.spec?'spectator':'',ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='spectate'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='spectate'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:m.spec?{}:{[slotIds[0]]:m.subjectId},spectators:m.spec?[m.subjectId]:[]}]};
   const r=await pxPost(c,ans?'/proxy/answers':m.kind==='spectate'?'/proxy/spectators':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
-  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='spectate'?pxSpecOk(b,op,m.subjectId):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
+  if(st===200&&(ans?pxAnsOk(b,op,m.subjectId,sent.length):m.kind==='spectate'?pxSpecOk(b,op,m.subjectId):m.kind==='register'?pxRegOk(b,op,m.subjectId,slotIds):m.spec?pxSpecRelOk(b,op,m.subjectId):pxRelOk(b,op,slotIds[0]))){pxModDone(m,b,slotIds);return;}
   if(st===401){pxUnauth(c);return;}
   const stop=(text,o)=>{m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.error=text+verb+'は実行していません。'+(ans&&o?.refresh?'入力中の回答の下書きは破棄されます。':'');if(o?.stale)m.stale=true;if(o?.refresh)m.refresh=true;if(o?.deselect)m.deselect=true;pxModFill(m);};
   if(st===404){m.dead=true;stop('イベントがないか、代理登録の権限がありません。',{stale:true});return;}
@@ -3180,7 +3190,7 @@ window.SemEventView=(()=>{
   m.op=null;m.sig=null;m.unknown=false;m.locked=false;m.refresh=true;
   if(m.kind==='answers'){pxAnsDone(m,b);return;}
   if(m.kind==='release'){
-   if(b.released===1){toast('登録を削除しました。本人へ通知されます');pxModClose();return;}
+   if(b.released===1||b.removed===1){toast(m.spec?'観覧の申込みを解除しました。本人へ通知されます':'登録を削除しました。本人へ通知されます');pxModClose();return;}
    m.result={title:'すでに解除されています（変更はありません）',rows:[],note:'本人への通知は送られていません。'};pxModFill(m);return;}
   if(m.kind==='spectate'){toast(b.waitlisted?'キャンセル待ちとして申し込みました。本人へ通知されます':'観覧として申し込みました。本人へ通知されます');pxModClose();return;}
   const label=new Map(m.free.map(x=>[x.slotId,x.title+' / '+x.partName]));
@@ -3345,6 +3355,7 @@ window.SemEventView=(()=>{
     sub.append(el('p',{id:'pm-subject-name'},s.displayName+' さん：'+PX_PART[s.selfState]+'・現在のフェーズで登録している曲数 '+s.ownPhaseSongs+'曲（上限 '+s.maxPicks+'曲）'),el('p',{class:'tiny muted',id:'pm-slots'},s.slots.length?'登録中のパート：'+s.slots.length+'件（表の「名前 ✕」を押すと、理由つきで削除します）':'登録しているパートはありません。'));
     const reg=el('button',{type:'button',id:'pm-register',class:'primary'},'選んだ枠を代理で登録');if(!can||n===0)reg.disabled=true;reg.onclick=()=>pxRegOpen([...pm.picked]);
     sub.append(el('p',{id:'pm-picked',role:'status'},'選んだ空き枠：'+n),reg);
+    if(s.selfState==='spectator'){const sr=el('button',{type:'button',id:'pm-spectate-release',class:'danger'},'観覧の申込みを解除');if(c.ans)sr.disabled=true;sr.onclick=()=>pxSpecRelOpen();sub.append(sr);}
     if(s.selfState==='none'){const sp=el('button',{type:'button',id:'pm-spectate'},'観覧として代理で申込む');if(!pxCanSpectate(c)||c.ans)sp.disabled=true;sp.onclick=()=>pxSpecOpen();sub.append(sp);}
     if(c.ans&&!c.editing)sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'回答の下書き中は、パートの登録・削除はできません。'));
     else if(!pxCanRegister(c))sub.append(el('p',{class:'tiny muted',id:'pm-register-note'},'現在は代理登録を受け付けていません（受付中のフェーズではないか、選べる曲数が0です）。登録の削除はできます。'));

@@ -286,6 +286,13 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  check(auditN('SpectatorRegisteredByProxy') === spec0.aud + 1 && countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') === spec0.n + 1, '実サーバーで観覧者が1人増え、監査が1件増える');
  await page.waitForFunction(() => /観覧のみ/.test(document.querySelector('#pm-subject-name')?.textContent || ''), null, { timeout: 15000 });
  check(await page.locator('#pm-spectate').count() === 0, '申込み後は対象者の現状が観覧のみに更新され、申込みの操作は出ない');
+ // 解除（既存 /releases の spectators。本人へ解除の通知）
+ const rm0 = { aud: auditN('SpectatorRemoved') };
+ await page.locator('#pm-spectate-release').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="release"]');
+ check(/申込みを解除します。本人へ解除のメールが送られ/.test(await text('#proxy-notify-note')), '観覧の解除の確認ダイアログ：本人へ通知される旨を示す');
+ await sendDialog(REASON); await dialogClosed();
+ check(/観覧の申込みを解除しました/.test(await toastText()) && auditN('SpectatorRemoved') === rm0.aud + 1 && countOf('SELECT COUNT(*) AS c FROM EventSpectators WHERE EventId = ? AND UserId = ?', E, 'pt-cccc') === spec0.n, '実サーバーで観覧者が元に戻り、解除の監査が1件増える');
+ await page.waitForFunction(() => /未参加/.test(document.querySelector('#pm-subject-name')?.textContent || ''), null, { timeout: 15000 });
  lap('代理の観覧申込み');
 
  // ---- 9 幅・明暗 ----
