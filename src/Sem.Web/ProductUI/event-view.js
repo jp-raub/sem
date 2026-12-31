@@ -3038,7 +3038,7 @@ window.SemEventView=(()=>{
  const PX_RES={registered:'登録しました',taken:'他の人が先に確保していました（登録していません）',already:'すでに対象の参加者の登録です（変更なし）',unavailable:'枠が無効です。曲またはパートが削除された可能性があります（登録していません）'};
  // 画面（詳細の最新）で空いている枠。曲の並び（タイムテーブルの順）でまとめる。実際の可否はサーバーが最終判断する（先に取られたら taken）。
  function pxFreeSlots(c){const v=c.v;if(!v||!Array.isArray(v.slots))return [];const defs=new Map((v.definitions||[]).map(d=>[d.id,d.name])),rank=new Map([...c.songs.keys()].map((id,i)=>[id,i]));
-  return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'パート'}));}
+  return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'演奏パート'}));}
  const pxCanRegister=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.maxPicks!==0;
  function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
