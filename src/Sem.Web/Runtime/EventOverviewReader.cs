@@ -54,6 +54,7 @@ public static class EventOverviewEndpoints {
  app.MapSemProxySubject();
  // 担当管理者（または全体管理者）による代理登録（代理登録 PR③）。本人へのメール通知を必ず積む。実認証モードだけに登録される。
  app.MapSemProxyRegistration();
+ app.MapSemProxySpectator();
  // 担当管理者（または全体管理者）による代理の回答更新（代理登録 PR④）。本人へのメール通知を必ず積む。実認証モードだけに登録される。
  app.MapSemProxyAnswers();
  // 担当管理者（または全体管理者）による演奏枠の解除・観覧申込みの削除（WP16 PR③）。実認証モードだけに登録される。

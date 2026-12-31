@@ -733,7 +733,7 @@ assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', en_cod
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts): continue
     text=source_file.read_text()
-    if source_file.name not in ('EventEntryService.cs','EventReleaseService.cs','EventWaitlistService.cs'):
+    if source_file.name not in ('EventEntryService.cs','EventEntryService.ProxySpectate.cs','EventReleaseService.cs','EventWaitlistService.cs'):
         assert not _re3.search(r'AssignedUserId\s*=(?!=)|SetProperty\([^)]*AssignedUserId',text), source_file  # SongParts.AssignedUserIdを書く経路は演奏登録（EventEntryService）だけ
         assert '"reg:"' not in text and 'RegistrationOperations.Add' not in text and not _re3.search(r'EventSpectators\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file
         assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ
