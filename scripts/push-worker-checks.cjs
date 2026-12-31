@@ -77,6 +77,8 @@ check(opened[2] === '/#/admin/approvals/deletion/b2222222-2222-2222-2222-2222222
 hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:https://evil.example/' }, waitUntil: () => {} });
 hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:invitation/../x' }, waitUntil: () => {} });
 check(opened[3] === '/#/admin/approvals' && opened[4] === '/#/admin/approvals', '形の違うrefは無視して承認待ちボックスの一覧を開く（URLは作らない）');
+hs.notificationclick({ notification: { close: () => {}, tag: 'sem-push-admin:selfRelease/srr:0123456789abcdef0123456789abcdef' }, waitUntil: () => {} });
+check(opened[opened.length - 1] === '/#/admin/approvals/selfRelease/srr:0123456789abcdef0123456789abcdef', '取り消し申請のId（srr:で始まる）でも、その申請のモーダルを開く（コロンを受け付ける）');
 r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。', ref: 'recovery/a1111111-1111-1111-1111-111111111111' }));
 check(r.shown.length === 1 && r.shown[0].o.tag === 'sem-push-admin:recovery/a1111111-1111-1111-1111-111111111111', '正しい形のrefは通知のtagへ載せる');
 r = run(ok({ kind: 'admin', title: 'SEM', body: '管理者向けのお知らせが届いています。', ref: 'https://evil.example/' }));

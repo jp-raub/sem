@@ -250,6 +250,18 @@ static class SelfReleaseChecks
         await h.Db(async d => await d.SongParts.Where(x => x.Id == s2dr).ExecuteUpdateAsync(u => u.SetProperty(x => x.AssignedUserId, ubId)));
         var apC = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqC}/decision", new Dictionary<string, object?> { ["approve"] = true });
         Check(apC.Code == 200 && apC.Json().GetProperty("results").EnumerateArray().Single().GetProperty("status").GetString() == "already" && (await Own(h, S("s2", "dr"))).User == ub.Id, "承認時に枠が別の人に変わっていれば変更なし（already）で、他人の登録を外さない");
+        // 管理者は自分自身の取り消し申請を承認も却下もできない（申請はできる）。ほかの管理者・ほかの人の申請は従来どおり判断できる。
+        await Assign(h, S("s1", "gt"), mgr, cu);
+        var reqOwn = await Mine(mg, E, [S("s1", "gt")]);
+        var reqOwnId = reqOwn.Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var ownApprove = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        var ownReject = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/decision", new Dictionary<string, object?> { ["approve"] = false });
+        var ownRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqOwnId));
+        Check(reqOwn.Code == 200 && ownApprove.Code == 409 && Code(ownApprove) == "selfDecision" && ownReject.Code == 409 && Code(ownReject) == "selfDecision" && ownRow.Status == "Pending" && (await Own(h, S("s1", "gt"))).User == mgr.Id,
+            "管理者は自分の取り消し申請を承認も却下もできない（409 selfDecision・申請と登録は変わらない）");
+        var ownList = (await mg.Get($"/api/ui/events/{E}/my-release-requests")).Json().GetProperty("requests").EnumerateArray().Single(x => x.GetProperty("id").GetString() == reqOwnId);
+        Check(ownList.GetProperty("mine").GetBoolean(), "管理者向けの一覧では自分の申請に mine=true が付く（画面が判断ボタンを出さない）");
+        await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/cancel", new Dictionary<string, object?>());
         // 他のイベントの管理者・判断の対象外
         var other = await mg.Post($"/api/ui/events/{E2}/my-release-requests/{reqC}/decision", new Dictionary<string, object?> { ["approve"] = true });
         Check(other.Code == 404, "担当でないイベントでは判断できない（404）");
