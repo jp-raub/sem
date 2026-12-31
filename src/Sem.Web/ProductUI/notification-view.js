@@ -88,6 +88,7 @@ window.SemNotificationView=(()=>{
   st.local=local;st.bound=bound;st.checking=false;
   if(swOk()&&bound===null&&!(keepMsg&&st.msg))st.msg=MSG.statusUnknown;
   paint();
+  if(st.dev.state==='ok')paintDevices();
  }
  async function enter(){
   const e=st.epoch;
@@ -278,14 +279,14 @@ window.SemNotificationView=(()=>{
    tdName.append(DEV_SERVICE[x.service]);
    tdAt.append('登録：'+(x.registeredAt?st.ctx.dateText(x.registeredAt):'不明'));
    tdState.append(mk('span',x.active?'通知を受け取れる状態':'このログインは終了しています（通知は届きません）','badge'));
-   const t=d.tests.get(x.id)||{},off=d.busy||st.busy;
+   const t=d.tests.get(x.id)||{},off=d.busy||st.busy||(x.current&&st.checking);/* このブラウザーの購読の確認が終わるまでは、このブラウザーの行は操作できない（確認前に押すと、ブラウザー側の購読を残したまま行だけ消えてしまう） */
    const row=mk('div','','actions');
    if(d.confirm?.kind==='one'&&d.confirm.id===x.id){
     row.append(mk('span',x.current?'このブラウザーの通知を解除します。よろしいですか。':'この端末の通知を解除します。その端末でもう一度有効にすれば、再び受け取れます。よろしいですか。','tiny muted'));
     const ok=btn('解除する','data-push-remove-confirm',off,()=>removeOne(x)),no=btn('やめる','data-push-remove-cancel',false,()=>{d.confirm=null;paintDevices();});
     row.append(ok,no);if(d.focus==='cancel')focus=no;
    }else{
-    {const tb=btn(t.pending?'結果を確認':'テスト通知を送る','data-push-test',!x.active||off||t.busy,()=>runTest(x));tb.setAttribute('data-unlisted','');row.append(tb);}
+    {const tb=btn(t.pending?'結果を確認':'テスト通知を送る','data-push-test',!x.active||off||t.busy,()=>runTest(x));row.append(tb);}
     row.append(btn('解除','data-push-remove',off||t.busy,()=>{d.confirm={kind:'one',id:x.id};d.focus='cancel';paintDevices();}));
    }
    tdOp.append(row);
