@@ -58,7 +58,8 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // サイドメニュー：表示設定は含む設定項目をサブメニューに出し、サービス管理は項目名を押して展開／折りたたみする（2026-12-30 指示）
  await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
  {const sub=()=>page.locator('#header-drawer a.menu-l2[data-target]').evaluateAll(a=>a.map(x=>x.textContent));
-  const names=await sub();check(['デザイン設定','ライトモード・ダークモード設定','配色設定','表の行の高さ'].every(n=>names.includes(n)),'表示設定の項目がサブメニューに出る（'+names.join('、')+'）');}
+  const names=await sub();check(['デザイン設定','ライトモード・ダークモード設定','配色設定','表の行の高さ','個人用カスタムCSS'].every(n=>names.includes(n)),'表示設定の項目がサブメニューに出る（'+names.join('、')+'）');
+  check(await page.locator('#appearance-custom-css [data-custom-css=personal]').isVisible()&&await page.locator('[data-unlisted]#appearance-custom-css,#appearance-custom-css [data-unlisted]').count()===0,'表示設定のページに「個人用カスタムCSS」の枠があり、隠していない（QHD4）');}
  // 表の行の高さ（共通の形：window.SemTableDensity と html[data-density]）。表示設定のページで選べて、標準は何も付けない。
  await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
  check(await page.locator('input[name=table-density]').count()===3&&await page.locator('input[name=table-density]:checked').getAttribute('value')==='standard'&&await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：既定は標準で、html に data-density を付けない');
