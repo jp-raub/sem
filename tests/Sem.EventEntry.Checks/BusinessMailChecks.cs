@@ -226,7 +226,7 @@ static class BusinessMailChecks
         Check(songs.Length == 3 && songs[0] == "合成の曲3：ギター" && songs[1] == "悪い解除の理由：偽曲：ボーカル" && songs[2] == new string('長', 40) + "…：ギター",
             "実際に登録した枠だけ（already・taken は出さない）・タイムテーブル順・制御文字と改行を除く・長い曲名は40字＋…");
 
-        await h.Db(async d => await d.BusinessNotifications.ExecuteDeleteAsync());
+        await h.Db(async d => { await d.BusinessNotifications.ExecuteDeleteAsync(); await d.RegistrationMailItems.ExecuteDeleteAsync(); });
         var rel = await Rel(m, EX, [B("理由", [(Sl(EX, "s2", "gt"), ua), (Sl(EX, "s1", "vo"), ua), (Sl(EX, "s3", "vo"), ub)])]);
         Check(rel.Code == 200 && rel.Json().GetProperty("released").GetInt32() == 3, "（前提）2人の枠を解除");
         var released = await Mails(h);

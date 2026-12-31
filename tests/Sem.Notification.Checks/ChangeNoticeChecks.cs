@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Sem.Web.Core;
 using Sem.Web.Runtime;
 using static Checks;
@@ -190,17 +191,17 @@ static class ChangeNoticeChecks
         // 観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付：操作ごとに受信箱へ1通とPush（本人の操作は操作した端末を除く）
         var sp = await e.SeedUser("rg3"); await e.AddDevice(sp, "sp-a"); await e.AddDevice(sp, "sp-b");
         var kinds = new[] { RegistrationNotices.SpectatorConfirmedKind, RegistrationNotices.SpectatorWaitingKind, RegistrationNotices.SpectatorReleasedKind, RegistrationNotices.ReleaseRequestedKind };
-        await e.Db(async d => { var n = 0; foreach (var k in kinds) await RegistrationNotices.AddSimpleAsync(d, k, "合成イベント", "op-sp-" + n++, sp.Id, e.Clock.Unix, n == 1 ? "s-sp-a" : null, CancellationToken.None); });
+        await e.Db(async d => { var ev = await d.SessionEvents.AsNoTracking().SingleAsync(x => x.Id == Env.EventId); var pr0 = e.Provider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose); var n = 0; foreach (var k in kinds) await RegistrationNotices.AddSimpleAsync(d, pr0, ev, k, "op-sp-" + n++, null, sp.Id, e.Clock.Now, n == 1 ? "s-sp-a" : null, CancellationToken.None); });
         var spMsgs = await e.Db(d => d.Messages.AsNoTracking().Where(m => m.UserId == sp.Id).Select(m => m.Title).ToListAsync());
         Check(spMsgs.Count == 4 && spMsgs.Any(t => t.Contains("観覧が確定")) && spMsgs.Any(t => t.Contains("キャンセル待ちを受け付け")) && spMsgs.Any(t => t.Contains("観覧を取り消し")) && spMsgs.Any(t => t.Contains("取り消しを申請")), "観覧・キャンセル待ち・取り消しの申請の受付は、操作ごとに受信箱へ1通");
         var spRows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().Where(x => x.UserId == sp.Id).ToListAsync());
         var spPush = spRows.Where(r => r.Channel == "Push").ToList(); var spMail = spRows.Where(r => r.Channel == "Mail").ToList();
         Check(spPush.Count == 4 && spPush.All(r => r.Kind == "registration") && spPush.Count(r => r.ExcludeSessionHash == "s-sp-a") == 1, "Pushの配信行は4件。本人の操作の1件だけ操作した端末を除く");
         // 観覧・キャンセル待ち・取り消し・解除申請の受付は、集約メール（QNT32〜35）の接続まで、メールを送らない。
-        Check(spMail.Count == 0, "観覧・解除申請の受付は、決定どおり集約メールへ接続するまで配信キューにメールの行を作らない（受信箱とPushのみ）");
+        Check(spMail.Count == 0, "観覧・解除申請の受付は配信キュー（NoticeDeliveries）にメールの行を作らない（メールは集約の送信待ちRegistrationMailItemsへ積む）");
         var mailer = new FakeMailSender();
         await e.NewWorker(mail: mailer).RunOnceAsync(CancellationToken.None);
-        Check(mailer.Count == 0, "観覧・解除申請の受付のメールは送られない（二重送信なし）");
+        Check(mailer.Count == 0, "5分の待機の前なのでまだ送られない（集約の送信待ちから1通にまとめて送る）");
         Check(await e.Db(d => d.BusinessNotifications.CountAsync(x => x.UserId == sp.Id)) == 0, "二重送信なし：これらの通知は集約メールの保管（BusinessNotifications）には積まない（メールは配信キューの1通だけ）");
         // 繰り上げ（集約の対象外）は、同じ設定で配信キューから1通ずつ送る。メールをオフにした人には作らない。
         var pr = await e.SeedUser("rg4"); var prOff = await e.SeedUser("rg5");

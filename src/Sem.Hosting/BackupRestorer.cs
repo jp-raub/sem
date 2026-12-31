@@ -353,6 +353,7 @@ public static class BackupRestorer
         var suppressed =
             Run("UPDATE DailyDigestMails SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE BusinessNotifications SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
+            Run("UPDATE RegistrationMailItems SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // 観覧・取り消し申請の受付メールの送信待ち（復元後に古い知らせを送らない）
             Run("UPDATE EventPushDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventMailDeliveries SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") +
             Run("UPDATE EventRollbackMails SET Status='Cancelled', Claim=NULL, LeaseUntil=NULL WHERE Status IN ('Pending','Sending');") + // T57 PR⑤：ロールバック後の知らせのメール（復元後に送らない）

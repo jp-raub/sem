@@ -326,7 +326,7 @@ public sealed class EventReleaseService(ApplicationDbContext db, TimeProvider cl
 
         // 8c 観覧の取り消しの受信箱とPush（本人の操作のときだけ、操作した端末を除く。管理者の操作は本人の全端末へ）
         foreach (var (operationId, subject) in spectatorNotices)
-            await RegistrationNotices.AddSimpleAsync(db, RegistrationNotices.SpectatorReleasedKind, e.Title, operationId, subject, now.ToUnixTimeSeconds(), subject == me ? actorSessionHash : null, ct);
+            await RegistrationNotices.AddSimpleAsync(db, protector, e, RegistrationNotices.SpectatorReleasedKind, operationId, operationId, subject, now, subject == me ? actorSessionHash : null, ct);
 
         // 9 参加状態（対象者ごとに行版を進める。無ければ作る）。
         foreach (var userId in changed.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))

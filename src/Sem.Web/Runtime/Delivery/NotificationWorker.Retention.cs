@@ -7,7 +7,7 @@ namespace Sem.Web.Runtime.PushDelivery;
 /// 送信記録の保持日数による削除（<c>ServiceSettings.DeliveryRetentionDays</c>。既定90、-1＝無制限＝何もしない、0＝残さない。行が無ければ90）。<see cref="RunOnceAsync"/> の最後で呼ばれ、前回の実行から1時間以上たったときだけ動く（状態はワーカーのメモリ。再起動後は最初の周期で動く）。
 /// 判定時刻 cutoff＝現在 − 日数×86400秒。<b>完了状態かつ期限超過</b>の行だけを行ごと削除する（Pending／再試行待ち／Sending／Claimed／Unknown は消さない）：
 /// <c>EventPushDeliveries</c>（Accepted／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>）・<c>ManualNotificationPushDeliveries</c>（Accepted／Expired／Suppressed／Failed かつ <c>ExpiresAt &lt;= cutoff</c>）・
-/// <c>BusinessNotifications</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）・<c>EventMailDeliveries</c>（Sent／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>。T64-2）。
+/// <c>BusinessNotifications</c>・<c>RegistrationMailItems</c>（Sent／Cancelled／Failed かつ <c>Due + MailWindowSeconds &lt;= cutoff</c>）・<c>DailyDigestMails</c>（Sent／Cancelled／Failed かつ <c>DeadlineOf(Day) &lt;= cutoff</c>）・<c>EventMailDeliveries</c>（Sent／Cancelled／Failed かつ <c>Expires &lt;= cutoff</c>。T64-2）。
 /// 期限超過だけを消すので、予約・開始通知の照合（期限内の行が無ければ作り直す）は削除済みの行を作り直さない。日次ダイジェストは <c>DailyDigestRuns</c> が残るので同じ日を作り直さない。
 /// 消さないもの：DailyDigestRuns・ManualNotificationOperations／Recipients／PushAdmissions／PushPreparations／MailAdmissions・PushActivations・Audits・RegistrationOperations・NotificationReservations／ScheduleStates・MailTemplates／MailTemplateSettings（メール文面の設定。送信記録ではない）・ForceReason（保持日数では消さない）。
 /// 1回あたり各表500件まで、<c>IN (SELECT … LIMIT 500)</c> の1文（＝表ごとの短い暗黙トランザクション）。どの表も他の表から参照されない末端なので、削除順による外部キー違反は起きない。残りは次回以降。
@@ -53,6 +53,8 @@ public sealed partial class NotificationWorker
         var mailLimit = cutoff - MailWindowSeconds;
         var mailPick = Mails(db).Where(d => MailDoneStates.Contains(d.Status) && d.Due <= mailLimit).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
         var mail = await Mails(db).Where(d => mailPick.Contains(d.Id)).ExecuteDeleteAsync(ct);
+        var itemPick = db.RegistrationMailItems.Where(d => MailDoneStates.Contains(d.Status) && d.Due <= mailLimit).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch); // 観覧・取り消し申請の受付メール（登録・解除メールと同じ期限）
+        mail += await db.RegistrationMailItems.Where(d => itemPick.Contains(d.Id)).ExecuteDeleteAsync(ct);
         var dayLimit = DigestDayLimit(cutoff); // DeadlineOf(Day)＝Day の 00:00 JST ＋48時間 <= cutoff ⇔ Day <= (cutoff−48時間) の日本時間の日付
         var digestPick = Digests(db).Where(d => MailDoneStates.Contains(d.Status) && d.Day.CompareTo(dayLimit) <= 0).OrderBy(d => d.Id).Select(d => d.Id).Take(RetentionBatch);
         var digest = await Digests(db).Where(d => digestPick.Contains(d.Id)).ExecuteDeleteAsync(ct);

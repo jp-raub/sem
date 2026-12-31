@@ -99,7 +99,7 @@ public sealed partial class EventEntryService
         if (pendingSlots > 0)
         {
             await NotifyEventAdminsAsync(e, me, pendingSlots, false, now, firstPendingId!, ct);
-            await RegistrationNotices.AddSimpleAsync(db, RegistrationNotices.ReleaseRequestedKind, e.Title, firstPendingId!, me, at, s.SessionHash, ct); // 本人へ申請の受付（受信箱とPush。操作した端末を除く）
+            await RegistrationNotices.AddSimpleAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e, RegistrationNotices.ReleaseRequestedKind, firstPendingId!, null, me, now, s.SessionHash, ct); // 本人へ申請の受付（受信箱とPush。操作した端末を除く）
         }
         return new(EventEntryStatus.Ok, SelfRequests: views.ToArray());
     }
