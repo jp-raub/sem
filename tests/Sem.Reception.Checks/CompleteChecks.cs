@@ -170,6 +170,11 @@ static class CompleteChecks
         var rec = await h.Db(async d => await d.EventReceptions.AsNoTracking().SingleAsync());
         Check(rec.Id == j.GetProperty("receptionId").GetString() && rec.EventId == E && rec.UserId == pa.Id && rec.ActorId == mgr.Id && rec.Method == "Manual" && rec.ReadId is null && rec.CancelledAt is null && rec.CancelledBy is null && rec.At == "2026-10-26T00:00:00.000Z", "EventReceptions：参加者・操作者・方法・時刻（取消なし・読取なし）");
         Check(rec.Note == Secret + "\n二行目\t末尾", "メモは前後を trim して保存する（途中の改行・タブは保持）");
+        // QNT39：チェックインされた本人へだけ、受信箱に「受付が完了しました」（メモ・操作者は載せない）。プッシュ端末が無ければPush行は作らず、メールは初期オフ。
+        var checkinMsgs = await h.Db(d => d.Messages.AsNoTracking().Where(m => m.Title.Contains("受付が完了しました")).ToListAsync());
+        Check(checkinMsgs.Count == 1 && checkinMsgs[0].UserId == pa.Id && checkinMsgs[0].Title.Contains("受付が完了しました") && !checkinMsgs[0].Body.Contains(Secret) && !checkinMsgs[0].Body.Contains(mgr.Id), "受付完了は本人の受信箱へ1件（メモ・操作者を載せない）");
+        var checkinDeliveries = await h.Db(d => d.NoticeDeliveries.AsNoTracking().Where(x => x.Kind == "checkin").ToListAsync());
+        Check(checkinDeliveries.Count == 1 && checkinDeliveries[0].UserId == pa.Id && checkinDeliveries[0].Channel == "Mail", "プッシュ端末が無い本人には、初期オフのメールの代わりに必須のメール（QNT12）だけが1件（プッシュが使えるときの初期はプッシュだけ・メールなし）");
         var state = await h.Db(async d => await d.EventReceptionStates.AsNoTracking().SingleAsync());
         Check(state.EventId == E && state.UserId == pa.Id && state.RowVersion == 1, "EventReceptionStates：行なしは版1で作成");
         var opRow = await h.Db(async d => await d.ReceptionOperations.AsNoTracking().SingleAsync());

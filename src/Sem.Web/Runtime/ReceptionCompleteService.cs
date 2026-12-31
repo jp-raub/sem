@@ -168,6 +168,12 @@ public sealed class ReceptionCompleteService(ApplicationDbContext db, TimeProvid
         var expectedWrites = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expectedWrites) throw new Abort(new(ReceptionCompleteStatus.Failed));
         db.ChangeTracker.Clear();
+        // QNT39：チェックインされた本人へ「受付が完了しました」（受信箱＋種類ごとの設定のPush・メール）。同じトランザクション。受付を操作した端末が本人のものなら、その端末へは送らない。
+        var eventTitle = await db.SessionEvents.AsNoTracking().Where(x => x.Id == eventId).Select(x => x.Title).SingleOrDefaultAsync(ct) ?? "";
+        var noticeTitle = BusinessMailOutbox.Clean(eventTitle); if (noticeTitle.Length > 80) noticeTitle = noticeTitle[..80];
+        var head = "「" + noticeTitle + "」の受付が完了しました";
+        await InboxNotifications.AddAsync(db, "checkin", receptionId, [userId], head, head, now.ToUnixTimeSeconds(), ct);
+        await NoticeDeliveryPlanner.AdmitAsync(db, "checkin", "checkin", receptionId, [userId], now.ToUnixTimeSeconds(), userId == me ? s.SessionHash : null, ct);
         return new(ReceptionCompleteStatus.Ok, new(receptionId, userId, method, stamp, nextVersion, false));
     }
 }
