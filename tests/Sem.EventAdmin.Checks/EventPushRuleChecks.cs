@@ -121,6 +121,7 @@ static class EventPushRuleChecks
         Check(r1 is { Enabled: true, Version: 1, ArmedAt: var a1, ArmedProgressVersion: 0, ChangedAt: var c1 } && a1 == t1 && c1 == t1, "ONでArmed（現在時刻・進行版0＝進行の行なし）を設定する");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "Audits,EventPushRules", "初回ONで変わる表は EventPushRules と Audits だけ。実際：" + RoleChecks.Changed(snapshot, await RoleChecks.All(h)));
         var audits = await Evr(h);
+        Check(audits.All(a => AuditState.Parse(a.AfterState)?.Any(k => k.Key == "有効" && k.Value == "はい") == true), "プッシュ通知ルールの監査に操作後の状態データが残る");
         Check(audits.Count == 1 && audits[0].Action == "EventPushRuleEnabled" && audits[0].EntityId == E1 && audits[0].ActorId == manager.Id && audits[0].At == t1 && audits[0].Id.StartsWith("evr:") && audits[0].Id.Length == 36, "監査は種別（有効化）・イベントID・操作者・時刻だけ（Id＝evr: + 32桁）");
         Check((await Rule(h, E1, Preparation)) is null && (await Rule(h, E2, Opening)) is null && (await Rule(h, E2, Preparation)) is null, "他kind・他イベントへ波及しない");
         var read1 = (await cm.Get($"/api/ui/events/{E1}/notifications")).Json().GetProperty("selected").GetProperty("rules");

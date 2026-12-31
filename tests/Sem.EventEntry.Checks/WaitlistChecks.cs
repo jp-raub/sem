@@ -87,6 +87,7 @@ static class WaitlistChecks
         var s1 = await Setting(adm, EO, true, "2026-11-20T00:00:00Z");
         Check(s1.Code == 200 && s1.Json().GetProperty("changed").GetBoolean() && s1.Json().GetProperty("custom").GetBoolean() && (await Setting(adm, EO, true, "2026-11-20T00:00:00Z")).Json().GetProperty("changed").GetBoolean() == false, "設定の保存と、同じ値の再送（changed=false）");
         Check(await h.Db(async x => await x.Audits.AnyAsync(au => au.Action == EventWaitlistSettingService.AuditAction && au.EntityId == EO)), "設定の変更は監査に残る");
+        Check(await h.Db(async x => await x.Audits.AnyAsync(au => au.Action == EventWaitlistSettingService.AuditAction && au.EntityId == EO && au.BeforeState != null && au.AfterState != null)), "キャンセル待ち設定の監査に操作前後の状態データが残る");
         await SpectatorChecks.Spec(b, EO, "c0");
         var block = await Setting(adm, EO, false);
         Check(block.Code == 409 && Code(block) == "waitlistExists", "待ちの人がいる間は受け入れを止められない（409 waitlistExists）");

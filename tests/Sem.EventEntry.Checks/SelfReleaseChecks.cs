@@ -138,6 +138,7 @@ static class SelfReleaseChecks
         var setAudits = await h.Db(async d => await d.Audits.AsNoTracking().ToListAsync());
         Check(setAudits.Count == 1 && setAudits[0].Action == EventSelfReleaseSettingService.AuditAction && setAudits[0].Action == "EventSelfReleaseSettingChanged" && setAudits[0].ActorId == mgr.Id && setAudits[0].EntityId == E &&
               setAudits[0].Detail == "本人による登録の取り消し：許可しない → 許可する", "監査は EventSelfReleaseSettingChanged（変更者・イベント・変更前→後）");
+        Check(AuditState.Parse(setAudits[0].BeforeState)?.Any(k => k.Value == "許可しない") == true && AuditState.Parse(setAudits[0].AfterState)?.Any(k => k.Value == "許可する") == true, "本人による登録の取り消し設定の監査に操作前後の状態データが残る");
         var evAllowed = await EventRows(h);
         Check(evAllowed != ev0, "（準備）設定が変わった");
         Check(await h.Db(async d => await d.SessionEvents.AsNoTracking().Where(x => x.SelfReleaseAllowed && x.Id != EH).Select(x => x.Id).ToListAsync()) is [var onlyE] && onlyE == E &&
