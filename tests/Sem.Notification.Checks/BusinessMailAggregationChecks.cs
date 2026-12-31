@@ -91,8 +91,8 @@ static class BusinessMailAggregationChecks
         Check(mail.Calls.Count(c => c.To == To(u1)) == 1 && (await Row(e, r1)).Status == "Sent" && (await Row(e, l1)).Status == "Cancelled", "登録A・B→Aを解除：登録の1通だけ（解除は載せない）");
         Check(BusinessMailOutbox.Open(Protector(e), (await Row(e, r1)).ProtectedPayload) is { SlotIds: ["B"] }, "本文はBだけ");
         Check(mail.Calls.Count(c => c.To == To(u2)) == 0 && (await Row(e, r2)).Status == "Cancelled" && (await Row(e, l2)).Status == "Cancelled", "登録→解除は打ち消し合い、送らない");
-        Check(mail.Calls.Count(c => c.To == To(u3)) == 1 && (await Row(e, r3)).Status == "Sent" && (await Row(e, l3)) is { Status: "Cancelled", Error: "Merged" }, "解除と登録が両方残っても1通（登録の本文の末尾に解除の要点を足し、解除の行はMergedで取り消す。同じグループは1通）");
-        Check(mail.Calls.Single(c => c.To == To(u3)).Body.Contains("演奏登録を解除しました"), "1通の末尾に解除の要点がある");
+        Check(mail.Calls.Count(c => c.To == To(u3)) == 1 && (await Row(e, r3)).Status == "Sent" && (await Row(e, l3)) is { Status: "Cancelled", Error: "Merged" }, "解除と登録が両方残っても1通（解除の行はMergedで取り消し、1通の本文に登録と解除を並べる。同じグループは1通）");
+        Check(mail.Calls.Single(c => c.To == To(u3)) is { } m3 && m3.Subject.Contains("申し込み内容の変更のお知らせ") && m3.Body.Contains("演奏登録を解除しました") && m3.Body.Contains("演奏登録を受け付けました"), "1通の件名は「申し込み内容の変更のお知らせ」で、本文に登録と解除を並べる");
         Check(mail.Calls.Count(c => c.To == To(u4)) == 0 && (await Row(e, l4)).Status == "Cancelled" && (await Row(e, r4)).Status == "Cancelled", "解除→登録も打ち消し合い、送らない");
     }
 

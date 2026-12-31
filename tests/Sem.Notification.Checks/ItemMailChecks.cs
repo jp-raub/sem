@@ -76,7 +76,7 @@ static class ItemMailChecks
         Check(m3.Count == 1 && m3[0].Subject.Contains("観覧が確定しました") && (await Items(e, u3)).Count(r => r.Status == "Sent") == 1, "キャンセル待ち→確定は、最後の状態（確定）の1通だけ");
         var m4 = mail.Calls.Where(c => c.To == To(u4)).ToList();
         Check(m4.Count == 1 && (await Items(e, u4)).Count(r => r.Status == "Sent") == 1 && (await Items(e, u4)).Count(r => r.Status == "Cancelled" && r.Error == "Merged") == 2, "観覧の確定と取り消し申請の受付（2回）は1通にまとまる");
-        Check(m4[0].Body.Contains("観覧が確定しました") && m4[0].Body.Contains("参加の取り消し"), "1通に両方の要点がある");
+        Check(m4[0].Subject.Contains("申し込み内容の変更のお知らせ") && m4[0].Body.Contains("観覧が確定しました") && m4[0].Body.Contains("参加の取り消し"), "1通に両方の要点がある");
     }
 
     static async Task FoldAsync()
@@ -92,7 +92,7 @@ static class ItemMailChecks
         await Item(e, u2, RegistrationMailItems.SpectatorWaiting);
         e.Clock.Advance(TimeSpan.FromMinutes(6)); await Run(w);
         var m1 = mail.Calls.Where(c => c.To == To(u1)).ToList();
-        Check(m1.Count == 1 && m1[0].Subject.Contains("演奏登録を受け付けました") && m1[0].Body.Contains("観覧が確定しました") && m1[0].Body.Contains("参加の取り消しを申請しました"), "登録＋観覧の確定＋取り消し申請の受付は、登録のメール1通（末尾に要点）");
+        Check(m1.Count == 1 && m1[0].Subject.Contains("申し込み内容の変更のお知らせ") && m1[0].Body.Contains("演奏登録を受け付けました") && m1[0].Body.Contains("観覧が確定しました") && m1[0].Body.Contains("参加の取り消しを申請しました"), "登録＋観覧の確定＋取り消し申請の受付は、1通（件名は「申し込み内容の変更のお知らせ」。本文で登録・観覧・申請を並べる）");
         Check((await e.Db(d => d.BusinessNotifications.AsNoTracking().SingleAsync(x => x.Id == reg))).Status == "Sent" && (await Items(e, u1)).All(r => r.Status == "Cancelled" && r.Error == "Merged"), "登録の行だけ Sent、観覧・申請の行は Merged で取り消し（二重に送らない・抜けない）");
         var m2 = mail.Calls.Where(c => c.To == To(u2)).ToList();
         Check(m2.Count == 1 && m2[0].Body.Contains("演奏登録を解除しました") && m2[0].Body.Contains("キャンセル待ち"), "解除＋登録＋キャンセル待ちも1通（解除とキャンセル待ちの要点が末尾）");
