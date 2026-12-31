@@ -260,6 +260,8 @@ assert 'SEM_FOCUSED_RECOVERY: ' in workflow and './account-recovery-browser.cjs'
 assert (root/'docs/ui/ACCOUNT-RECOVERY-CONNECTION.ja.md').exists()
 # サービス管理のアカウント表と復旧の開始の画面接続（WP05 PR④b）。読み取り投影（Runtime/AdminUsersReader.cs）と専用ビュー（admin-users-view.js）。製品Program.csは配布の許可リストと登録だけで、復旧固有の配線を持たない。
 admin_view=(web/'ProductUI/admin-users-view.js').read_text()
+# 日付・時刻の入力は共通の選択部品を使う（履歴の期間の絞り込みと、自動バックアップの実行時刻。2026-12-31）。
+assert "el('input',{type:'date',name:f.key,'data-sem-picker':'date'})" in admin_view and "el('input',{type:'time','data-sem-picker':'time',id:'sch-time'" in admin_view
 assert 'navigator.credentials.get' in admin_view and 'PublicKeyCredential.parseRequestOptionsFromJSON' in admin_view and 'toJSON()' in admin_view and "'/api/admin/recovery/'" in admin_view and '/api/ui/admin/users' in admin_view
 plain_admin=admin_view.replace('localStorage／sessionStorage','')
 assert 'localStorage' not in plain_admin and 'sessionStorage' not in plain_admin and 'console.' not in plain_admin  # トークン・credentialを保存領域・consoleへ出さない
