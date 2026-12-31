@@ -6,6 +6,7 @@
 // 失敗の注入（403／429／500・形式違いの200・通信失敗）も page.route。取得間隔・非表示中の停止は実時間（自然なタイマー）で観測する。
 // 確認できること／できないことは docs/ui/EVENT-PROGRESS-CONNECTION.ja.md の「UI接続（WP20 PR⑥）」に記す。
 const clickRetryProgress = require('./retry-progress-helper.cjs');
+const waitUntil = require('./wait-helper.cjs');
 const crypto = require('node:crypto');
 const NAME = '合成当日進行センチネル';
 const ME = 'synthetic-user';
@@ -214,14 +215,20 @@ async function body({ page, context, reference, base, check, database, errors, r
   const mk = x => x && { ...x, target: iso(x.target) };
   return { view: 'participant', serverNow: iso(sv), eventDay: true, started: o.started ?? true, version: 3, health: { deltaMs: o.delta ?? 0, behind: (o.delta ?? 0) > 0 }, current: mk(cur), next: o.next === undefined ? null : o.next && { ...o.next, prepStart: o.next.prepStart == null ? null : iso(o.next.prepStart), start: iso(o.next.start), end: iso(o.next.end) }, mine: (o.mine || []).map(m => ({ ...m, prepStart: iso(m.prepStart), start: iso(m.start) })) };
  };
- // 差し替えの投影を1つ表示する。固定した時計を20秒進めてからタブを選び直し、再取得を起こす（ずれ skew は端末とサーバーの時計差）。
- const show = async (o, skew = 0) => {
-  fixed += 20000;
-  mode = { status: 200, body: fake(fixed, skew, o) };
-  await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed);
+ // タブを選び直して進行の再取得を起こす。取得が来たかを返す。背景の定期取得が直前に走っていると選び直しでは取得されないことがあるため、
+ // 待ちには上限を置く。来なければ呼び出し側が固定した時計を進め、応答を作り直して選び直す。上限のない待ちにはしない。
+ const reselect = async () => {
   const before = routed;
   await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click();
-  while (routed === before) await sleep(20);
+  try { await waitUntil(() => routed !== before, '進行の再取得', 4000); return true; } catch { return false; }
+ };
+ const reselectRetry = async (setup) => {
+  for (let i = 1; i <= 4; i++) { setup(); await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed); if (await reselect()) return; console.log(`  [再試行] 進行の再取得が来ない（${i}回目）。時計を進めて選び直す`); }
+  throw new Error('進行の再取得が4回選び直しても来ません');
+ };
+ // 差し替えの投影を1つ表示する。固定した時計を20秒進めてからタブを選び直し、再取得を起こす（ずれ skew は端末とサーバーの時計差）。
+ const show = async (o, skew = 0) => {
+  await reselectRetry(() => { fixed += 20000; mode = { status: 200, body: fake(fixed, skew, o) }; });
   await page.waitForFunction(() => { const n = document.querySelector('.participant-progress'); return !!n && !document.querySelector('#retry-progress'); });
   // タブを選ぶと、まず前回の応答の表示が描かれ、そのあとに今回の応答の表示へ置き換わる。前者を読まないよう、今回の応答の予定時刻（time の datetime）が出るまで待つ（遅いCIで古い表示を読み、健康表示などが外れた）。
   const sv = fixed + skew, expectedTarget = o.current === undefined ? sv + 600000 : o.current && o.current.target;
@@ -292,10 +299,8 @@ async function body({ page, context, reference, base, check, database, errors, r
  const good = () => fake(T(), 0, {});
  const stale = '最新の進行に更新できませんでした。表示は最後に取得できた内容です。オンスケや終了とは限りません。';
  const failShow = async m => {
-  fixed += 20000; mode = m; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed);
-  const before = routed;
-  await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click();
-  if (m !== 'abort') while (routed === before) await sleep(20);
+  if (m !== 'abort') await reselectRetry(() => { fixed += 20000; mode = m; });
+  else { fixed += 20000; mode = m; await page.evaluate(t => { window.name = 'fix:' + t; window.__fix = t; }, fixed); await page.locator('[data-event-tab="main"]').click(); await page.locator(TAB).click(); }
   await page.waitForFunction(s => document.querySelector('[data-ops-pane="progress"]')?.innerText.includes(s), stale);
   await sleep(60);
  };
