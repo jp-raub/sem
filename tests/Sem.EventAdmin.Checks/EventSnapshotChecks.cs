@@ -320,7 +320,7 @@ static class EventSnapshotChecks
             await Exec(h, "INSERT INTO \"Songs\" (\"Id\",\"EventId\",\"Title\",\"Artist\",\"PerformanceSeconds\",\"SortOrder\") VALUES ('es-s3',$e,'後から足した曲','合成',270,3)", ("$e", E1));
             var s3 = await RoleChecks.All(h); var treeBefore = Tree(root);
             var pv = await Preview(cm, E1, snapshotId); var pj = pv.Json();
-            Check(pv.Code == 200 && Keys(pj).SequenceEqual(["counts", "previewFingerprint", "snapshot", "users"]) && pj.GetProperty("previewFingerprint").GetString()!.Length == 64 && pj.GetProperty("snapshot").GetProperty("snapshotId").GetString() == snapshotId, "担当管理者のプレビューは200・キー固定・指紋は64桁。実際：" + pv.Body[..Math.Min(400, pv.Body.Length)]);
+            Check(pv.Code == 200 && Keys(pj).SequenceEqual(["counts", "keptTables", "previewFingerprint", "snapshot", "users"]) && pj.GetProperty("previewFingerprint").GetString()!.Length == 64 && pj.GetProperty("snapshot").GetProperty("snapshotId").GetString() == snapshotId, "担当管理者のプレビューは200・キー固定・指紋は64桁。実際：" + pv.Body[..Math.Min(400, pv.Body.Length)]);
             var users = pj.GetProperty("users").EnumerateArray().ToDictionary(u => u.GetProperty("profileId").GetString()!, u => u);
             Check(users.Count == 4 && users.ContainsKey(u1.Id) && users.ContainsKey(u2.Id) && users.ContainsKey(u4.Id) && users.ContainsKey(u6.Id), "影響を受けるのは u1・u2・u4・u6 の4人だけ（変わらない人・回答だけ変わった人・他イベントの枠は出ない）。実際：" + users.Count);
             Check(users[u1.Id].GetProperty("change").GetString() == "added" && users[u1.Id].GetProperty("before").GetArrayLength() == 0 && users[u1.Id].GetProperty("after").GetArrayLength() == 1 &&

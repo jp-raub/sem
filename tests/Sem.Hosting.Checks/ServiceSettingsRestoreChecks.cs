@@ -137,6 +137,8 @@ static partial class BackupRunnerChecks
         Exec(l.Db, "UPDATE \"EventPresetSections\" SET \"Body\"='{\"now\":1}' WHERE \"Section\"='Phase'");
         var legacyDry = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: true);
         Check(legacyDry.Stage == "ok", "古い版の保管（表・列が足りない）でも試算できる。実際：" + legacyDry.Stage);
+        Check(legacyDry.Kept is { Count: 2 } && legacyDry.Kept.Any(k => k.Contains("チェックイン項目", StringComparison.Ordinal)) && legacyDry.Kept.Any(k => k.Contains("イベントの雛形", StringComparison.Ordinal)), "試算で、保管に無く今のまま残る項目が分かる。実際：" + string.Join(",", legacyDry.Kept ?? []));
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Kept is { Count: 0 }, "保管に全部ある場合は、今のまま残る項目は無い");
         var legacyDone = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: false);
         Check(legacyDone.Stage == "ok" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "A名", "古い版の保管でも、ある表は戻る");
         Check(Scalar(l.Db, "SELECT \"DailyDigestMinuteJst\" FROM \"ServiceSettings\"") == 0, "古い保管に無い列は、その時点では既定（ダイジェストの分は0）へ戻る");

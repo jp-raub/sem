@@ -2717,7 +2717,7 @@ window.SemEventView=(()=>{
  const snListOk=b=>ckKeys(b,'snapshots,state,truncated')&&['disabled','unavailable','idle','busy'].includes(b.state)&&Array.isArray(b.snapshots)&&b.snapshots.length<=1000&&b.snapshots.every(snItemOk)&&typeof b.truncated==='boolean';
  const snSlotOk=s=>ckKeys(s,'kind,part,phase,song')&&(s.kind==='part'||s.kind==='spectator')&&['part','phase','song'].every(k=>s[k]===null||typeof s[k]==='string'&&s[k].length<=1000);
  const snUserOk=u=>ckKeys(u,'after,before,change,changeHash,displayName,key,profileId,status')&&SN_HEX(u.key,32)&&SN_HEX(u.changeHash,64)&&['added','removed','changed'].includes(u.change)&&['active','disabled','missing'].includes(u.status)&&typeof u.profileId==='string'&&(u.displayName===null||typeof u.displayName==='string'&&u.displayName.length<=1000)&&[u.before,u.after].every(a=>Array.isArray(a)&&a.length<=200&&a.every(snSlotOk));
- const snPreviewOk=b=>ckKeys(b,'counts,previewFingerprint,snapshot,users')&&SN_HEX(b.previewFingerprint,64)&&snItemOk(b.snapshot)&&Array.isArray(b.users)&&b.users.length<=2000&&b.users.every(snUserOk)&&new Set(b.users.map(u=>u.key)).size===b.users.length&&ckKeys(b.counts,'answersChangedUsers,commentsAdded,commentsChanged,commentsRemoved,songsAdded,songsRemoved,users')&&Object.values(b.counts).every(n=>bkInt(n,0,1000000));
+ const snPreviewOk=b=>ckKeys(b,'counts,keptTables,previewFingerprint,snapshot,users')&&Array.isArray(b.keptTables)&&b.keptTables.length<=10&&b.keptTables.every(x=>typeof x==='string'&&x.length<=40)&&SN_HEX(b.previewFingerprint,64)&&snItemOk(b.snapshot)&&Array.isArray(b.users)&&b.users.length<=2000&&b.users.every(snUserOk)&&new Set(b.users.map(u=>u.key)).size===b.users.length&&ckKeys(b.counts,'answersChangedUsers,commentsAdded,commentsChanged,commentsRemoved,songsAdded,songsRemoved,users')&&Object.values(b.counts).every(n=>bkInt(n,0,1000000));
  const snDoneOk=b=>ckKeys(b,'replayed,rollback,state')&&b.state==='completed'&&typeof b.replayed==='boolean'&&ckKeys(b.rollback,'affectedUsers,at,counts,notification,operationId,preRollback,snapshot')&&bkInt(b.rollback.affectedUsers,0,1000000)&&bkInt(b.rollback.at,0,4102444800)&&ckKeys(b.rollback.notification,'state')&&Object.hasOwn(SN_NOTIFY,b.rollback.notification.state)&&ckKeys(b.rollback.preRollback,'at,snapshotId')&&ckKeys(b.rollback.snapshot,'at,kind,snapshotId')&&ckKeys(b.rollback.counts,'answersChangedUsers,commentsAdded,commentsChanged,commentsRemoved,songsAdded,songsRemoved,users');
  const snReasonOk=t=>{const s=t.trim();return s.length>0&&[...s].length<=200&&!/[\u0000-\u001f\u007f-\u009f]/.test(s);};
  const snSlot=s=>s.kind==='spectator'?'観覧'+(s.phase?'（'+s.phase+'）':''):(s.song||'（曲名なし）')+'・'+(s.part||'（パートなし）')+(s.phase?'（'+s.phase+'）':'');
@@ -2754,7 +2754,7 @@ window.SemEventView=(()=>{
   s.done=null;s.runNote='';s.runKind='';s.pv={snapshot:item,state:'loading',note:'',fp:'',users:[],counts:null,checked:new Set(),reason:s.pv&&s.pv.snapshot.snapshotId===item.snapshotId?s.pv.reason:'',op:null,opSig:'',confirm:false};s.focus='snap-preview-title';snPaint(c);
   const p=s.pv,r=await bkFetch(snBase(c)+'/rollback-previews',{snapshotId:item.snapshotId},c.controller.signal,4194304);if(bk!==c||s.pv!==p)return;
   if(snFail(c,r))return;const b=r.body,code=b&&typeof b.code==='string'?b.code:'';
-  if(r.status===200&&snPreviewOk(b)&&b.snapshot.snapshotId===item.snapshotId){p.state='ready';p.fp=b.previewFingerprint;p.users=b.users;p.counts=b.counts;}
+  if(r.status===200&&snPreviewOk(b)&&b.snapshot.snapshotId===item.snapshotId){p.state='ready';p.fp=b.previewFingerprint;p.users=b.users;p.counts=b.counts;p.kept=b.keptTables;}
   else if(r.status===409&&code==='reception-exists'){p.state='blocked';p.note=SN_RUN_CODE['reception-exists'];}
   else if(r.status===409&&code==='incompatible'){p.state='blocked';p.note=SN_RUN_CODE.incompatible;}
   else if(r.status===503){p.state='blocked';p.note='バックアップ先を使用できません。影響を確認できませんでした。';}
@@ -2878,6 +2878,7 @@ window.SemEventView=(()=>{
   if(p.state==='stale'){const b=h('button',{type:'button',id:'snap-preview-again'},'もう一度影響を確認する');b.onclick=()=>snPreview(c,p.snapshot);w.append(h('p',{role:'alert',id:'snap-preview-stale'},p.note),b,' ',close);return w;}
   const ct=p.counts;
   w.append(h('p',{id:'snap-counts'},'参加登録が変わる人：'+ct.users+'人　回答だけが変わる人：'+ct.answersChangedUsers+'人　コメント：追加'+ct.commentsAdded+'件・削除'+ct.commentsRemoved+'件・変更'+ct.commentsChanged+'件　曲：追加'+ct.songsAdded+'曲・削除'+ct.songsRemoved+'曲'));
+  if(p.kept&&p.kept.length>0)w.append(h('p',{class:'tiny',id:'snap-kept'},'この項目は保管に無いため、今のまま残ります：'+p.kept.join('、')));
   w.append(h('p',{class:'tiny muted'},'メールアドレスは表示しません。停止中の人には通知しません。イベント全体の設定（曲・フェーズ・設問など）もこの時点へ戻ります。'));
   if(p.users.length===0)w.append(h('p',{id:'snap-no-users'},'参加登録が変わる人はいません。'));
   else{

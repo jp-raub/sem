@@ -10,7 +10,7 @@ public sealed record ServiceSettingsRestoreTable(string Table, int Changed);
 /// 戻す（または試す）結果。<see cref="Stage"/> は固定語：ok／not-found／unverified／checksum／schema／migrations／busy／backup／failed。
 /// 失敗のときは何も書き換えていない（1つのトランザクション）。<see cref="Tables"/> は ok のときだけ。
 /// </summary>
-public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables)
+public sealed record ServiceSettingsRestoreResult(string Stage, IReadOnlyList<ServiceSettingsRestoreTable> Tables, IReadOnlyList<string>? Kept = null)
 {
     public int Total => Tables.Sum(t => t.Changed);
 }
@@ -120,7 +120,7 @@ public static class ServiceSettingsRestorer
             if (Has("EventPresetSections")) run.Sections(Rows(tables, "EventPresetSections"));
             if (Has("CheckinItemPresets")) run.CheckinPresets(Rows(tables, "CheckinItemPresets"));
             if (dryRun) tx.Rollback(); else tx.Commit();
-            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray());
+            return new("ok", Labels.Select(l => new ServiceSettingsRestoreTable(l.Table, counts.GetValueOrDefault(l.Table))).ToArray(), Labels.Where(l => !Has(l.Table)).Select(l => l.Label).ToArray()); // 保管に無く、今のまま残る項目
         } catch (SqliteException e) when (e.SqliteErrorCode is 5 or 6) { return new("busy", []); }
         catch (Exception e) when (e is SqliteException or JsonException or KeyNotFoundException or InvalidOperationException or InvalidCastException or FormatException or IOException) { return new("failed", []); }
     }

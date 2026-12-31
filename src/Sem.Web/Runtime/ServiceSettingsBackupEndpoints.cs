@@ -112,7 +112,7 @@ public static class ServiceSettingsBackupEndpoints
         if (done) return;
         var r = await service.RunAsync(session!, id, dryRun: true, c.RequestAborted);
         if (r.Stage != "ok") { var (status, message) = RestoreErrors.GetValueOrDefault(r.Stage, (500, RestoreFailed)); await Error(c, status, message); return; }
-        await c.Response.WriteAsJsonAsync(new { tables = Tables(r), total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
+        await c.Response.WriteAsJsonAsync(new { tables = Tables(r), kept = r.Kept ?? [], total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
     }
 
     static async Task Restore(HttpContext c, ServiceSettingsRestoreService service, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery, AuthenticationSettings settings)
@@ -134,7 +134,7 @@ public static class ServiceSettingsBackupEndpoints
             if (!ok) { await Error(c, StatusCodes.Status400BadRequest, JsonPostBoundary.InvalidInput); return; }
             var r = await service.RunAsync(session!, id!, dryRun: false, c.RequestAborted);
             if (r.Stage != "ok") { var (status, message) = RestoreErrors.GetValueOrDefault(r.Stage, (500, RestoreFailed)); await Error(c, status, message); return; }
-            await c.Response.WriteAsJsonAsync(new { restored = true, tables = Tables(r), total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
+            await c.Response.WriteAsJsonAsync(new { restored = true, tables = Tables(r), kept = r.Kept ?? [], total = r.Total, notRestored = ServiceSettingsRestorer.NotRestored }, c.RequestAborted);
         }
     }
 }

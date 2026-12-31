@@ -815,12 +815,17 @@ static partial class EventRollbackChecks
             var noWaits = await PreviewRaw(x, x.Ca, E4, snapNoWaits);
             Check(noWaits.Code == 409 && Code(noWaits) == "incompatible" && noWaits.Body.Contains("保存の形が変わった", StringComparison.Ordinal) && !noWaits.Body.Contains("EventSpectatorWaits", StringComparison.Ordinal),
                 "E-10：参加登録に関わる表（キャンセル待ち）が無い保管は戻さない（409 incompatible。理由は利用者に分かる言葉で、表名を出さない）。実際：" + noWaits.Code + " " + noWaits.Body);
+            var rawOld = await PreviewRaw(x, x.Ca, E4, snapOld);
+            Check(rawOld.Code == 200 && rawOld.Json().GetProperty("keptTables").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["チェックイン項目"]), "E-10：戻す前のプレビューで、保管に無く今のまま残る項目（チェックイン項目）が分かる。実際：" + rawOld.Body);
             var pvOld = await Preview(x, E4, snapOld);
             var sOld = await RoleChecks.All(h);
             var okOld = await Rb(x, x.Ca, x.Admin, E4, pvOld);
             Check(okOld.Code == 200 && okOld.Json().GetProperty("state").GetString() == "completed", "E-10：増えた表・列が無い古い保管でも、戻せる。実際：" + okOld.Code + " " + okOld.Body);
             Check(await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Name AS Value FROM EventPartDefinitions WHERE Id='rb-z1'").SingleAsync()) == "A", "E-10：保管にある表（パート名）は戻る");
             Check(await h.Db(d => d.Database.SqlQueryRaw<string>("SELECT Text AS Value FROM EventCheckinItems WHERE Id='rb-ci1'").SingleAsync()) == "今の確認事項", "E-10：古い保管に無い表（チェックイン項目）は、今のまま残る");
+            var ciRead = await x.Ca.Get($"/api/ui/events/{E4}/checkin-items");
+            Check(ciRead.Code == 200 && ciRead.Body.Contains("今の確認事項", StringComparison.Ordinal) && await h.Db(d => d.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_foreign_key_check").SingleAsync()) == 0,
+                "E-10：戻したあと、残ったチェックイン項目と戻ったイベントが食い違わない（項目を読める・外部キーの不整合なし）。実際：" + ciRead.Code);
             Check(RoleChecks.Changed(sOld, await RoleChecks.All(h)).Split(',').All(t => t is "" or "EventPartDefinitions" or "EventRollbackOperations" or "EventRollbackAffectedUsers" or "Audits" or "EmailTickets" or "SessionEvents" or "EventPushRules" or "EventThemePreferences"),
                 "E-10：対象外の表（チェックイン項目・取り消し申請・受付・履歴など）は変わらない");
             } finally { Console.SetError(oldErr); }

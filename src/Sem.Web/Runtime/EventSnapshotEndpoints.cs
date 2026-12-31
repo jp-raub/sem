@@ -186,7 +186,7 @@ public static class EventSnapshotEndpoints
                 var p = r.Preview!;
                 await Write(c, StatusCodes.Status200OK, new
                 {
-                    snapshot = ItemBody(r.Snapshot!), previewFingerprint = p.PreviewFingerprint,
+                    snapshot = ItemBody(r.Snapshot!), previewFingerprint = p.PreviewFingerprint, keptTables = p.KeptTables ?? [],
                     users = p.Users!.Select(u => new
                     {
                         key = u.Key, profileId = u.UserId, displayName = AuditDetailText.Name(u.DisplayName, "") is { Length: > 0 } n ? n : null, status = u.Status, change = u.Change,

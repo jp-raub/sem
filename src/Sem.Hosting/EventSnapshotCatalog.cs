@@ -28,6 +28,21 @@ public static class EventSnapshotCatalog
     /// </summary>
     public static readonly IReadOnlySet<string> MayBeAbsent = new HashSet<string>(StringComparer.Ordinal) { "EventCheckinItems" };
 
+    /// <summary>画面に出す名前（保管に無く、今のまま残る項目の表示用）。</summary>
+    public static readonly IReadOnlyDictionary<string, string> MayBeAbsentLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["EventCheckinItems"] = "チェックイン項目" };
+
+    /// <summary>保管（<paramref name="snapSchema"/>）に無く、戻すときに今のまま残る表の表示名（無ければ空）。</summary>
+    public static string[] KeptTables(SqliteConnection c, SqliteTransaction tx, string snapSchema)
+    {
+        var kept = new List<string>();
+        foreach (var name in MayBeAbsent.Order(StringComparer.Ordinal)) {
+            using var q = c.CreateCommand(); q.Transaction = tx;
+            q.CommandText = "SELECT COUNT(*) FROM pragma_table_info($t, $s)"; q.Parameters.AddWithValue("$t", name); q.Parameters.AddWithValue("$s", snapSchema);
+            if (Convert.ToInt64(q.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0) kept.Add(MayBeAbsentLabels.GetValueOrDefault(name, name));
+        }
+        return [.. kept];
+    }
+
     /// <summary>
     /// 戻せるかの判定（migrationの一覧ではなく、対象の表の形）。無関係なmigrationが増えるたびに、すべての保管が戻せなくなるのを避ける。
     /// 対象の表ごとに、保管（<paramref name="snapSchema"/>）の列がすべて稼働中（<paramref name="liveSchema"/>）にあり、主キーが同じで、
