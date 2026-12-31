@@ -48,11 +48,12 @@ public static class RegistrationMailItems
     }
 }
 
-/// <summary>観覧・取り消し申請の受付メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）だけ。氏名・他の利用者・URLは載せない。1通にまとめた分は <see cref="BusinessMailOutbox.Payload.Extra"/> の行で末尾に示す。</summary>
+/// <summary>観覧・取り消し申請の受付メールの文面。固定の日本語文言＋イベント名＋開催日時（日本時間）だけ。氏名・他の利用者・URLは載せない。1通にまとめた分は <see cref="BusinessMailComposer.ComposeMixed"/>（件名「申し込み内容の変更のお知らせ」）で並べる。</summary>
 public static class RegistrationMailComposer
 {
     public static OutgoingEmail Compose(string itemId, string kind, BusinessMailOutbox.Payload p)
     {
+        if (p.Extra is { Length: > 0 }) return BusinessMailComposer.ComposeMixed(itemId, p, RegistrationMailItems.Line(kind)); // 種類の違う通知を1通にまとめたもの
         var (subject, did) = kind switch
         {
             RegistrationMailItems.SpectatorConfirmed => ("観覧が確定しました", "次のイベントの観覧が確定しました。"),
@@ -70,6 +71,6 @@ public static class RegistrationMailComposer
                 .Append(jst.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)).Append("（日本時間）\n");
         }
         body.Append("\n現在の状況は SEM のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, $"【SEM】{subject}：{p.Title}", BusinessMailComposer.AppendExtra(body.ToString(), p));
+        return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, $"【SEM】{subject}：{p.Title}", body.ToString());
     }
 }
