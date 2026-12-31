@@ -856,6 +856,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
             {
                 var queued = await BusinessMailOutbox.AddAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e!, BusinessMailOutbox.Answers, key, subject, "", now, ct, proxyBy: actorName);
                 if (!queued) throw new Abort(new(EventEntryStatus.Conflict, Code: "notifyUnavailable"));
+                await RegistrationNotices.AddProxyAnswersAsync(db, e!.Title, actorName ?? "管理者", key, subject, now.ToUnixTimeSeconds(), ct); // 受信箱とPush（同じコミット）
                 db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ProxyAnswersAction, EntityId = eventId, At = at, Detail = proxyDetail });
             }
         }

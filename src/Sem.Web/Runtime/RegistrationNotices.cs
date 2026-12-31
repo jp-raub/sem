@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime;
 public static class RegistrationNotices
 {
     public const string ConfirmedKind = "RegistrationConfirmed", ReleasedKind = "RegistrationReleased", SettingKind = "registration",
-        SpectatorConfirmedKind = "SpectatorConfirmed", SpectatorWaitingKind = "SpectatorWaiting", SpectatorReleasedKind = "SpectatorReleased", ReleaseRequestedKind = "ReleaseRequested";
+        SpectatorConfirmedKind = "SpectatorConfirmed", SpectatorWaitingKind = "SpectatorWaiting", SpectatorReleasedKind = "SpectatorReleased", ReleaseRequestedKind = "ReleaseRequested", ProxyAnswersKind = "ProxyAnswers";
 
     /// <summary>
     /// 観覧の確定・キャンセル待ちの受付・観覧の取り消し・参加の取り消し申請の受付（QNT33）：操作ごとに受信箱へ1通と、Push（設定は参加の確定・解除と同じ <see cref="SettingKind"/>）。
@@ -30,6 +30,19 @@ public static class RegistrationNotices
         };
         await InboxNotifications.AddAsync(db, kind, operationId, [userId], head, head, now, ct);
         await NoticeDeliveryPlanner.AdmitAsync(db, SettingKind, kind, operationId, [userId], now, excludeSessionHash, ct);
+    }
+
+    /// <summary>
+    /// 管理者による代理の回答更新（Notion 9。QNT14：すべての通知を受信箱へ）：本人の受信箱へ1通と、Push（設定は参加の確定・解除と同じ <see cref="SettingKind"/>）。メールは別に積む（<see cref="BusinessMailOutbox"/>）。
+    /// 本文は固定の1行（イベント名・変更者の表示名つき。メールと同じ範囲）。回答の値・理由は載せない。操作したのは管理者なので、本人の端末は除かない。
+    /// </summary>
+    public static async Task AddProxyAnswersAsync(ApplicationDbContext db, string eventTitle, string actorName, string operationId, string userId, long now, CancellationToken ct)
+    {
+        var title = BusinessMailOutbox.Clean(eventTitle);
+        if (title.Length > 80) title = title[..80];
+        var head = "「" + title + "」の設問への回答が、管理者（" + BusinessMailOutbox.Clean(actorName) + "）により更新されました";
+        await InboxNotifications.AddAsync(db, ProxyAnswersKind, operationId, [userId], head, head, now, ct);
+        await NoticeDeliveryPlanner.AdmitAsync(db, SettingKind, ProxyAnswersKind, operationId, [userId], now, null, ct);
     }
 
     public static async Task AddAsync(ApplicationDbContext db, string eventId, string eventTitle, bool released, string operationId, string userId, IReadOnlyCollection<string> slotIds, long now, string? excludeSessionHash, CancellationToken ct)
