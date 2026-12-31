@@ -89,6 +89,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventSlotLock> EventSlotLocks => Set<EventSlotLock>();
     public DbSet<EventChangeNotice> EventChangeNotices => Set<EventChangeNotice>();
     public DbSet<EventPhaseNotice> EventPhaseNotices => Set<EventPhaseNotice>();
+    public DbSet<RegistrationMailItem> RegistrationMailItems => Set<RegistrationMailItem>();
     public DbSet<RegistrationOperation> RegistrationOperations => Set<RegistrationOperation>();
     public DbSet<EventRollbackOperation> EventRollbackOperations => Set<EventRollbackOperation>();
     public DbSet<EventRollbackAffectedUser> EventRollbackAffectedUsers => Set<EventRollbackAffectedUser>();
@@ -769,6 +770,20 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_EventPhaseNotice_Class","\"ObservedClass\" IN ('Hidden','Registration','Other')");
             t.HasCheckConstraint("CK_EventPhaseNotice_Pending","(\"PendingAt\" IS NULL AND \"PendingBaseClass\" IS NULL AND \"PendingBasePhaseId\" IS NULL) OR (\"PendingAt\">0 AND \"PendingBaseClass\" IN ('Hidden','Registration','Other'))");
             t.HasCheckConstraint("CK_EventPhaseNotice_At","\"UpdatedAt\">0");
+        });
+        b.Entity<RegistrationMailItem>().HasKey(x=>x.Id);
+        b.Entity<RegistrationMailItem>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<RegistrationMailItem>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x=>x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<RegistrationMailItem>().HasOne<RegistrationOperation>().WithMany().HasForeignKey(x=>x.OperationId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<RegistrationMailItem>().HasIndex(x=>new{x.Status,x.Due});
+        b.Entity<RegistrationMailItem>().HasIndex(x=>new{x.EventId,x.UserId,x.Status});
+        b.Entity<RegistrationMailItem>().ToTable("RegistrationMailItems",t=>
+        {
+            t.HasCheckConstraint("CK_RegistrationMailItems_Kind","\"Kind\" IN ('SpectatorConfirmed','SpectatorWaiting','SpectatorReleased','ReleaseRequested')");
+            t.HasCheckConstraint("CK_RegistrationMailItems_Status","\"Status\" IN ('Pending','Sending','Sent','Failed','Cancelled')");
+            t.HasCheckConstraint("CK_RegistrationMailItems_Attempts","\"Attempts\" BETWEEN 0 AND 5");
+            t.HasCheckConstraint("CK_RegistrationMailItems_Claim","(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+            t.HasCheckConstraint("CK_RegistrationMailItems_Sent","(\"Status\"='Sent' AND \"SentAt\" IS NOT NULL) OR (\"Status\"<>'Sent' AND \"SentAt\" IS NULL)");
         });
         b.Entity<EventSpectatorWait>().HasKey(x=>new{x.EventId,x.UserId});
         b.Entity<EventSpectatorWait>().HasIndex(x=>new{x.EventId,x.Sequence}).IsUnique();

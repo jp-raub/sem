@@ -1016,6 +1016,18 @@
       "authSafe": true,
       "sha256": "d972c87921a756be517d07157a793573c62ae3d35895956ddb66a12036c5ec4c",
       "note": "表 EventPhaseNotices（フェーズの変更通知の基準。イベントごとに最大1行）の追加だけ。FK SessionEvents は Restrict。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261231063548_AddRegistrationMailItems",
+      "class": "manual",
+      "kinds": [
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "f24445f639b11d662dbb4dfe4a01719f41b63a89ab46ea4de8da34c6141da18b",
+      "note": "表 RegistrationMailItems（登録・解除メールの集約に載せる観覧・取り消し申請の受付の送信待ち）の追加だけ。FK は SessionEvents・AspNetUsers・RegistrationOperations（NULL可）で Restrict。BusinessNotifications は変えない。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }
