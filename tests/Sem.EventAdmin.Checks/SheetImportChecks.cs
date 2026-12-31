@@ -83,6 +83,7 @@ static class SheetImportChecks
     }
 
     static string Path(string id) => $"/api/ui/events/{id}/timetable/import/sheet-preview";
+    static string OptionsPath(string id) => $"/api/ui/events/{id}/timetable/import/options";
     static string Code(Resp r) => r.Json().TryGetProperty("code", out var c) ? c.GetString()! : "";
 
     public static async Task RunApiAsync()
@@ -97,6 +98,9 @@ static class SheetImportChecks
         var r = await m.Post(Path("sh-e1"), new { url });
         Check(r.Code == 200 && r.Json().GetProperty("applicable").GetBoolean() && r.Json().GetProperty("summary").GetProperty("add").GetInt32() == 2 && fetcher.LastId == Id && fetcher.LastGid == "5", "担当管理者はURLからプレビューを得る（CSVと同じ形）");
         Check(ImportChecks.DbHash(h) == before, "URL取込のプレビューはDBを変えない");
+        var opt = await m.Get(OptionsPath("sh-e1"));
+        Check(opt.Code == 200 && opt.Json().GetProperty("sheetImportEnabled").GetBoolean() && opt.Json().EnumerateObject().Count() == 1 && ImportChecks.DbHash(h) == before, "取込の設定の読取：有効なら true だけを返す（QRQ17。DBは変えない）");
+        Check((await h.NewClient().Get(OptionsPath("sh-e1"))).Code == 401 && (await o.Get(OptionsPath("sh-e1"))).Code == 404 && (await g.Get(OptionsPath("sh-e1"))).Code == 404 && (await m.Get(OptionsPath("nope"))).Code == 404 && (await m.Get(OptionsPath("sh-e1") + "?x=1")).Code == 400, "取込の設定の読取：未ログイン401・非担当／一般／不明は404・クエリは400");
         fetcher.Calls = 0;
         Check((await h.NewClient().Post(Path("sh-e1"), new { url })).Code == 401, "未ログインは401");
         Check((await o.Post(Path("sh-e1"), new { url })).Code == 404 && (await g.Post(Path("sh-e1"), new { url })).Code == 404 && (await m.Post(Path("nope"), new { url })).Code == 404, "非担当・一般・不明は同じ404");
@@ -127,6 +131,8 @@ static class SheetImportChecks
             var d = await c.Post(Path("sh-e1"), new { url });
             Check(d.Code == 409 && Code(d) == "sheetUnavailable" && never.Calls == 0, "既定（無効）では409 sheetUnavailable・取得しない");
             Check(!new EventAdminOptions().SheetImportEnabled && new EventAdminOptions().SheetImportUserPermitLimit == 6, "既定は無効・ユーザー別6回");
+            var dopt = await c.Get(OptionsPath("sh-e1"));
+            Check(dopt.Code == 200 && !dopt.Json().GetProperty("sheetImportEnabled").GetBoolean() && never.Calls == 0, "既定（無効）の取込の設定の読取は false（取得しない。QRQ17）");
         }
         var blocked = new FakeFetcher(() => SheetFetchResult.Ok(Header));
         await using (var h5 = await Harness.StartAsync(o => { o.SheetImportEnabled = true; o.SheetImportUserPermitLimit = 100000; }, services: s => s.AddSingleton<IPublicSheetFetcher>(blocked)))

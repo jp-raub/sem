@@ -44,6 +44,7 @@ public static class EventEntryEndpoints
     const string SlotUnavailable = "選んだパートのうち、他の人が登録済み、または手続き中のものがあります。最新の内容を読み込み直して選び直してください。";
     const string LockExpired = "パートの確保の期限（5分）が過ぎました。もう一度パートを選んで申し込んでください。";
     const string CommentClosed = "コメントの受付期間を過ぎています。コメントを外して登録してください。";
+    const string CommentDeleteExpired = "投稿から10分を過ぎたため、ご自身では削除できません。削除が必要な場合は、イベントの管理者へ依頼してください。";
     const string Capacity = "参加人数の上限に達しているため登録できません。";
     const string SpectatePhaseClosed = "現在は観覧の申込みを受け付けていません。";
     const string Performer = "演奏者として登録済みのため、観覧には申し込めません。";
@@ -444,6 +445,7 @@ public static class EventEntryEndpoints
             case "slotUnavailable": await c.Response.WriteAsJsonAsync(new { error = SlotUnavailable, code = r.Code, results = r.Results!.Select(x => new { slotId = x.SlotId, status = x.Status }).ToArray() }, c.RequestAborted); break;
             case "lockExpired": await c.Response.WriteAsJsonAsync(new { error = LockExpired, code = r.Code }, c.RequestAborted); break;
             case "commentClosed": await c.Response.WriteAsJsonAsync(new { error = CommentClosed, code = r.Code }, c.RequestAborted); break;
+            case "commentDeleteExpired": await c.Response.WriteAsJsonAsync(new { error = CommentDeleteExpired, code = r.Code }, c.RequestAborted); break;
             case "compatibility": await c.Response.WriteAsJsonAsync(new { error = Compatibility, code = r.Code, songIds = r.SongIds }, c.RequestAborted); break;
             case "performer": await c.Response.WriteAsJsonAsync(new { error = Performer, code = r.Code }, c.RequestAborted); break;
             case "notParticipant": await c.Response.WriteAsJsonAsync(new { error = NotParticipant, code = r.Code }, c.RequestAborted); break;
@@ -499,7 +501,7 @@ public static class EventEntryEndpoints
                     break;
                 case EventEntryStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
-                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "notPending" ? "この申請は既に判断または取り下げられています。" : SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "notPending" ? "この申請は既に判断または取り下げられています。" : r.Code == "selfDecision" ? "自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。" : SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted);
                     break;
                 default: await Reject(c, r.Status, SelfReleaseFailed); break;
             }
