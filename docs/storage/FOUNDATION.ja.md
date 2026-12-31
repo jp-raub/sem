@@ -403,6 +403,7 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 新しい表 `AccountDeletionMails` を足す：アカウント削除の完了メール（QNT21）の一時保存。アカウントの削除でメールアドレスが消えるため、承認の時点で宛先と表示名を暗号化して持ち、削除後に送る。主キー `RequestId`（削除の申請のId）、`ProtectedPayload`（暗号化した宛先・表示名。空にできない）、`Status`・`Attempts`・`Due`・`Expires`・`Claim`・`LeaseUntil`・`SentAt`・`Error`。ユーザーへのFKは持たない（削除済みの利用者を指すため）。
 - 暗号化は、既存のデータ保護の鍵（`Authentication.KeysDirectory` のキーリング。業務メールの `BusinessNotifications` と同じ）を、用途の名前だけ新しくして使う。**鍵・設定の追加は要らない**。送信に成功したら、または `Expires`（作成から7日）を過ぎたら、行ごと消す。復元後は未送信を取り消す（`BackupRestorer`）。
 - この変更は表と列を足すだけで、動作は変えない（動作は後続のPRで足す）。
+- 動作（2026-12-31）：承認の同じトランザクションで `AccountDeletionMailer.Stash` が行を作り、通知ワーカー（`NotificationWorker.AccountDeletionMail.cs`）が完了メールを送る。送れた・恒久失敗・期限切れ（作成から7日）・復号できない行は、行ごと消す。SMTP未設定は試行を消費せず1分後へ、一時失敗は1・5・15・60分で再試行する。申請の受付メール（QNT22）は、申請のコミット後に送るだけで保存しない。
 
 ### 受信箱の通知の配信キュー（migration `AddNoticeDeliveries`）
 
