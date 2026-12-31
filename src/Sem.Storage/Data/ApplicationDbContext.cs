@@ -46,6 +46,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
     public DbSet<NoticeDelivery> NoticeDeliveries => Set<NoticeDelivery>();
+    public DbSet<AccountDeletionMail> AccountDeletionMails => Set<AccountDeletionMail>();
     public DbSet<EventNotificationSetting> EventNotificationSettings => Set<EventNotificationSetting>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -842,6 +843,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<PasskeyDeletionProof>().Property(p => p.CredentialHash).HasMaxLength(64);
         b.Entity<PasskeyDeletionProof>().Property(p => p.SessionHash).HasMaxLength(64);
         b.Entity<PasskeyDeletionProof>().Property(p => p.ChallengeHash).HasMaxLength(64);
+        b.Entity<PasskeyDeletionProof>().Property(p => p.EmailTokenHash).HasMaxLength(64);
         b.Entity<PasskeyDeletionProof>().HasOne<ApplicationUser>().WithMany()
             .HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<PasskeyDeletionProof>().HasIndex(p => new { p.UserId, p.SessionHash })
@@ -997,6 +999,21 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_AdminNotificationDelivery_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
         });
 
+        b.Entity<AccountDeletionMail>().HasKey(x => x.RequestId);
+        b.Entity<AccountDeletionMail>().Property(x => x.RequestId).HasMaxLength(64);
+        b.Entity<AccountDeletionMail>().Property(x => x.ProtectedPayload).HasMaxLength(2048);
+        b.Entity<AccountDeletionMail>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<AccountDeletionMail>().Property(x => x.Claim).HasMaxLength(32);
+        b.Entity<AccountDeletionMail>().Property(x => x.Error).HasMaxLength(32);
+        b.Entity<AccountDeletionMail>().HasIndex(x => new { x.Status, x.Due });
+        b.Entity<AccountDeletionMail>().ToTable("AccountDeletionMails", t =>
+        {
+            t.HasCheckConstraint("CK_AccountDeletionMail_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
+            t.HasCheckConstraint("CK_AccountDeletionMail_Attempts", "\"Attempts\">=0");
+            t.HasCheckConstraint("CK_AccountDeletionMail_Times", "\"Due\">=0 AND \"Expires\">0");
+            t.HasCheckConstraint("CK_AccountDeletionMail_Payload", "length(\"ProtectedPayload\") BETWEEN 1 AND 2048");
+            t.HasCheckConstraint("CK_AccountDeletionMail_Claim", "(\"Status\"='Sending' AND \"Claim\" IS NOT NULL AND \"LeaseUntil\" IS NOT NULL) OR (\"Status\"<>'Sending' AND \"Claim\" IS NULL AND \"LeaseUntil\" IS NULL)");
+        });
         b.Entity<NoticeDelivery>().HasKey(x => new { x.MessageId, x.Channel });
         b.Entity<NoticeDelivery>().Property(x => x.MessageId).HasMaxLength(64);
         b.Entity<NoticeDelivery>().Property(x => x.Channel).HasMaxLength(8);
