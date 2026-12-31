@@ -14,10 +14,12 @@ public static class RegistrationNotices
 
     /// <summary>
     /// 観覧の確定・キャンセル待ちの受付・観覧の取り消し・参加の取り消し申請の受付（QNT33）：操作ごとに受信箱へ1通と、Push（設定は参加の確定・解除と同じ <see cref="SettingKind"/>）。
-    /// 曲の一覧がないので本文は固定の1行（イベント名つき）。メールは、この種類にはまだ付けていない（QNT32〜35の集約メールの接続は別のPR。繰り上げだけは集約の対象外で、配信キューから1通ずつ送る）。
+    /// 曲の一覧がないので本文は固定の1行（イベント名つき）。メールは <see cref="RegistrationMailItems"/>（集約の送信待ち）へ積み、<see cref="BusinessMailAggregation"/> が1通にまとめて送る。
     /// </summary>
-    public static async Task AddSimpleAsync(ApplicationDbContext db, string kind, string eventTitle, string operationId, string userId, long now, string? excludeSessionHash, CancellationToken ct)
+    public static async Task AddSimpleAsync(ApplicationDbContext db, Microsoft.AspNetCore.DataProtection.IDataProtector protector, SessionEvent e, string kind, string operationId, string? operationRecordId, string userId, DateTimeOffset nowAt, string? excludeSessionHash, CancellationToken ct)
     {
+        var now = nowAt.ToUnixTimeSeconds(); // 受信箱・Pushは秒。メールの送信待ちは操作の順序を保つため、ミリ秒のまま渡す。
+        var eventTitle = e.Title;
         var title = BusinessMailOutbox.Clean(eventTitle);
         if (title.Length > 80) title = title[..80];
         var head = kind switch
@@ -30,6 +32,8 @@ public static class RegistrationNotices
         };
         await InboxNotifications.AddAsync(db, kind, operationId, [userId], head, head, now, ct);
         await NoticeDeliveryPlanner.AdmitAsync(db, SettingKind, kind, operationId, [userId], now, excludeSessionHash, ct);
+        // メール：集約の対象（QNT32〜35）。送信待ちへ積み、同じイベント・本人の送信待ちと1通にまとめて送る。メールをオフにしている人へは、送る時点で取り消す。
+        await RegistrationMailItems.AddAsync(db, protector, e, kind, operationId, operationRecordId, userId, nowAt, ct);
     }
 
     /// <summary>

@@ -25,12 +25,20 @@ public static class BusinessMailAggregation
     {
         var pending = await db.BusinessNotifications.AsNoTracking().Where(d => d.EventId == eventId && d.UserId == userId && d.Status == "Pending").ToListAsync(ct);
         var mine = pending.Where(d => BusinessMailOutbox.Open(protector, d.ProtectedPayload) is { } p && BusinessMailOutbox.IsProxyGroup(d.Kind, p) == proxyGroup).ToList();
-        var first = mine.Count == 0 ? nowUnix : Math.Min(nowUnix, mine.Min(d => BusinessMailOutbox.CreatedUnix(d.CreatedAt)));
+        // 観覧・取り消し申請の受付（RegistrationMailItems）は本人のグループだけ。送信待ちの宛先・本文は復号せず、時刻だけで見る。
+        var items = proxyGroup ? [] : await db.RegistrationMailItems.AsNoTracking().Where(d => d.EventId == eventId && d.UserId == userId && d.Status == "Pending").ToListAsync(ct);
+        var created = mine.Select(d => BusinessMailOutbox.CreatedUnix(d.CreatedAt)).Concat(items.Select(d => BusinessMailOutbox.CreatedUnix(d.CreatedAt))).ToList();
+        var first = created.Count == 0 ? nowUnix : Math.Min(nowUnix, created.Min());
         var due = Math.Min(nowUnix + BusinessMailOutbox.AggregateWaitSeconds, first + BusinessMailOutbox.AggregateCapSeconds);
         if (mine.Count > 0)
         {
             var ids = mine.Select(d => d.Id).ToArray();
             await db.BusinessNotifications.Where(d => ids.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(u => u.SetProperty(d => d.Due, due), ct);
+        }
+        if (items.Count > 0)
+        {
+            var ids = items.Select(d => d.Id).ToArray();
+            await db.RegistrationMailItems.Where(d => ids.Contains(d.Id) && d.Status == "Pending").ExecuteUpdateAsync(u => u.SetProperty(d => d.Due, due), ct);
         }
         return due;
     }
@@ -41,7 +49,8 @@ public static class BusinessMailAggregation
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var protector = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
-        var keys = await db.BusinessNotifications.AsNoTracking().Where(d => d.Status == Pending && d.Due <= now).Select(d => new { d.EventId, d.UserId }).Distinct().Take(100).ToListAsync(ct);
+        var keys = (await db.BusinessNotifications.AsNoTracking().Where(d => d.Status == Pending && d.Due <= now).Select(d => new { d.EventId, d.UserId }).Distinct().Take(100).ToListAsync(ct))
+            .Concat(await db.RegistrationMailItems.AsNoTracking().Where(d => d.Status == Pending && d.Due <= now).Select(d => new { d.EventId, d.UserId }).Distinct().Take(100).ToListAsync(ct)).Distinct().ToList();
         var merged = 0;
         foreach (var key in keys)
         {
@@ -102,8 +111,75 @@ public static class BusinessMailAggregation
                 changed += await db.BusinessNotifications.Where(d => d.Id == leader.Row.Id && d.Status == Pending).ExecuteUpdateAsync(u => u.SetProperty(d => d.ProtectedPayload, protectedPayload), ct);
             }
         }
+        return changed + await FoldItemsAsync(db, protector, eventId, userId, now, ct);
+    }
+
+    // 観覧・取り消し申請の受付（RegistrationMailItems）を、BusinessNotifications に残った送信待ちと合わせて1通にする（QNT32〜35。決定：グループは1通）。
+    // 観覧の状態は最初と最後だけを比べ（最初が確定／キャンセル待ち＝以前は「なし」、最初が取り消し＝以前は「あり」）、同じなら打ち消し合ったものとして送らない（QNT34）。取り消し申請の受付は最後の1件だけ残す。
+    // 残ったもの（本人グループの BusinessNotifications の登録・解除と、本表）は、残す1通（登録＞解除＞最後の本表の行）の本文の末尾へ要点を足し、ほかは Merged で取り消す。
+    static async Task<int> FoldItemsAsync(ApplicationDbContext db, IDataProtector protector, string eventId, string userId, long now, CancellationToken ct)
+    {
+        var items = await db.RegistrationMailItems.AsNoTracking().Where(d => d.EventId == eventId && d.UserId == userId && d.Status == Pending && d.Due <= now)
+            .OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
+        var changed = 0;
+        if (items.Count > 0 && !(await NoticeDeliveryPlanner.WantedAsync(db, "registration", userId, ct)).Mail) // 送る時点の設定（QNT35）
+        {
+            foreach (var i in items) changed += await CancelItemAsync(db, i.Id, "MailOff", ct);
+            return changed;
+        }
+        var kept = new List<RegistrationMailItem>();
+        var spectator = items.Where(i => i.Kind != RegistrationMailItems.ReleaseRequested).ToList();
+        if (spectator.Count > 0)
+        {
+            static string Before(string kind) => kind == RegistrationMailItems.SpectatorReleased ? "in" : "none";
+            static string After(string kind) => kind switch { RegistrationMailItems.SpectatorConfirmed => "in", RegistrationMailItems.SpectatorWaiting => "wait", _ => "none" };
+            var net = Before(spectator[0].Kind) != After(spectator[^1].Kind);
+            foreach (var i in spectator.Take(spectator.Count - 1)) changed += await CancelItemAsync(db, i.Id, "Merged", ct);
+            if (net) kept.Add(spectator[^1]); else changed += await CancelItemAsync(db, spectator[^1].Id, "NoNet", ct);
+        }
+        var requests = items.Where(i => i.Kind == RegistrationMailItems.ReleaseRequested).ToList();
+        if (requests.Count > 0)
+        {
+            foreach (var i in requests.Take(requests.Count - 1)) changed += await CancelItemAsync(db, i.Id, "Merged", ct);
+            kept.Add(requests[^1]);
+        }
+        var business = (await db.BusinessNotifications.AsNoTracking().Where(d => d.EventId == eventId && d.UserId == userId && d.Status == Pending && d.Due <= now
+                && (d.Kind == BusinessMailOutbox.Register || d.Kind == BusinessMailOutbox.Release)).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct))
+            .Select(r => BusinessMailOutbox.Open(protector, r.ProtectedPayload) is { } p && !BusinessMailOutbox.IsProxyGroup(r.Kind, p) ? new Item(r, p) : null).OfType<Item>().ToList();
+        if (business.Count + kept.Count < 2) return changed;
+        var lines = new List<string>();
+        string Songs(Item i) => i.Payload.Songs is { Length: > 0 } s ? "：" + string.Join(" / ", s) : "";
+        var leaderBusiness = business.LastOrDefault(i => i.Row.Kind == BusinessMailOutbox.Register) ?? business.LastOrDefault();
+        RegistrationMailItem? leaderItem = leaderBusiness is null ? kept[^1] : null;
+        foreach (var i in business.Where(i => i != leaderBusiness))
+        {
+            lines.Add(Cut((i.Row.Kind == BusinessMailOutbox.Release ? "演奏登録を解除しました" : "演奏登録を受け付けました") + Songs(i)));
+            changed += await CancelAsync(db, i.Row.Id, "Merged", ct);
+        }
+        foreach (var i in kept.Where(i => i != leaderItem))
+        {
+            lines.Add(RegistrationMailItems.Line(i.Kind));
+            changed += await CancelItemAsync(db, i.Id, "Merged", ct);
+        }
+        if (lines.Count == 0) return changed;
+        var extra = lines.Take(20).ToArray();
+        if (leaderBusiness is not null)
+        {
+            var next = protector.Protect(JsonSerializer.Serialize(leaderBusiness.Payload with { Extra = extra }));
+            changed += await db.BusinessNotifications.Where(d => d.Id == leaderBusiness.Row.Id && d.Status == Pending).ExecuteUpdateAsync(u => u.SetProperty(d => d.ProtectedPayload, next), ct);
+        }
+        else if (BusinessMailOutbox.Open(protector, leaderItem!.ProtectedPayload) is { } payload)
+        {
+            var next = protector.Protect(JsonSerializer.Serialize(payload with { Extra = extra }));
+            changed += await db.RegistrationMailItems.Where(d => d.Id == leaderItem.Id && d.Status == Pending).ExecuteUpdateAsync(u => u.SetProperty(d => d.ProtectedPayload, next), ct);
+        }
         return changed;
     }
+
+    static string Cut(string line) => line.Length <= 280 ? line : line[..280];
+
+    static Task<int> CancelItemAsync(ApplicationDbContext db, string id, string reason, CancellationToken ct) =>
+        db.RegistrationMailItems.Where(d => d.Id == id && d.Status == Pending).ExecuteUpdateAsync(u => u.SetProperty(d => d.Status, Cancelled).SetProperty(d => d.Error, reason), ct);
 
     static Task<int> CancelAsync(ApplicationDbContext db, string id, string reason, CancellationToken ct) =>
         db.BusinessNotifications.Where(d => d.Id == id && d.Status == Pending).ExecuteUpdateAsync(u => u.SetProperty(d => d.Status, Cancelled).SetProperty(d => d.Error, reason), ct);

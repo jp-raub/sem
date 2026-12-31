@@ -19,6 +19,7 @@ await Step("b","ManualMailChecks.RunAsync",()=>ManualMailChecks.RunAsync()); // 
 await Step("b","AdminNoticeChecks.RunAsync",()=>AdminNoticeChecks.RunAsync()); // 管理者向け通知のメール・Push配信（招待依頼が発生元。偽の送信器）
 await Step("b","RetentionChecks.RunAsync",()=>RetentionChecks.RunAsync()); // 送信記録の保持日数による削除（NotificationWorker.Retention.cs）
 await Step("b","BusinessMailAggregationChecks.RunAsync",()=>BusinessMailAggregationChecks.RunAsync()); // 申込み・解除メールの集約（QNT32〜35。5分・上限10分・最後の状態だけ）
+await Step("im","ItemMailChecks.RunAsync",()=>ItemMailChecks.RunAsync()); // 観覧・取り消し申請の受付メールの集約（RegistrationMailItems。1通・打ち消し・二重送信なし）
 await Step("b","PhaseNoticeChecks.RunAsync",()=>PhaseNoticeChecks.RunAsync()); // フェーズの変更通知（QNT37・38）
 await Step("b","ChangeNoticeChecks.RunAsync",()=>ChangeNoticeChecks.RunAsync()); // 日時・会場の変更通知（QNT27・29〜31。記録・10分の待ち・宛先・本文）
 await Step("b","AccountDeletionMailChecks.RunAsync",()=>AccountDeletionMailChecks.RunAsync()); // アカウント削除の完了メール（QNT21。暗号化して一時保存・送信後に消す・7日で期限）
