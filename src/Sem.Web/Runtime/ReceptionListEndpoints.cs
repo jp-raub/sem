@@ -19,6 +19,8 @@ public static class ReceptionListEndpoints
 {
     public const string Policy = "sem-reception-list";
     public const string Route = "/api/ui/events/{id}/receptions";
+    public const string LogPolicy = "sem-reception-log";
+    public const string LogRoute = "/api/ui/events/{id}/reception-log";
     const string Unauthenticated = "ログインしてください。";
     const string NotFound = "イベントがないか、受付を確認する権限がありません。";
     const string Throttled = "時間をおいてお試しください。";
@@ -33,15 +35,53 @@ public static class ReceptionListEndpoints
             var l = c.RequestServices.GetRequiredService<IOptions<ReceptionListOptions>>().Value;
             return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|reception-list", _ => new FixedWindowRateLimiterOptions { PermitLimit = l.IpPermitLimit, Window = l.Window, QueueLimit = 0 });
         }));
+        services.AddRateLimiter(o => o.AddPolicy(LogPolicy, c =>
+        {
+            var l = c.RequestServices.GetRequiredService<IOptions<ReceptionListOptions>>().Value;
+            return RateLimitPartition.GetFixedWindowLimiter((c.Connection.RemoteIpAddress?.ToString() ?? "unknown") + "|reception-log", _ => new FixedWindowRateLimiterOptions { PermitLimit = l.IpPermitLimit, Window = l.Window, QueueLimit = 0 });
+        }));
         return services;
     }
 
-    public static void MapSemReceptionList(this WebApplication app) =>
+    public static void MapSemReceptionList(this WebApplication app)
+    {
         app.MapGet(Route, async (HttpContext c, string id) =>
         {
             try { await List(c, id); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        app.MapGet(LogRoute, async (HttpContext c, string id) =>
+        {
+            try { await Log(c, id); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
+        }).RequireRateLimiting(LogPolicy);
+    }
+
+    // 履歴の続き。クエリは kind（reads|history）と cursor（一覧が返した readsNext／historyNext）だけ。
+    static async Task Log(HttpContext c, string id)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        var q = c.Request.Query;
+        if (q.Keys.Any(k => k is not ("kind" or "cursor")) || q["kind"].Count != 1 || q["cursor"].Count > 1)
+        { await Error(c, StatusCodes.Status400BadRequest, "指定できないクエリです。"); return; }
+        var kind = q["kind"].ToString();
+        string? cursor = q["cursor"].Count == 1 ? q["cursor"].ToString() : null;
+        if (kind is not (ReceptionListReader.KindReads or ReceptionListReader.KindHistory) || !ReceptionListReader.CursorValid(cursor))
+        { await Error(c, StatusCodes.Status400BadRequest, "指定できないクエリです。"); return; }
+        if (c.Request.ContentLength is > 0 || c.Request.Headers.ContainsKey("Transfer-Encoding")) { await Error(c, StatusCodes.Status400BadRequest, "本文は使用できません。"); return; }
+        var session = await ProfileEditEndpoints.Session(c);
+        if (session is null) return;
+        var o = c.RequestServices.GetRequiredService<IOptions<ReceptionListOptions>>().Value;
+        if (!c.RequestServices.GetRequiredService<AccountPasskeyUserLimiter>().TryEnter("reception-log:" + session.UserId, c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), o.UserPermitLimit, o.Window))
+        { await Error(c, StatusCodes.Status429TooManyRequests, Throttled); return; }
+        var r = await c.RequestServices.GetRequiredService<ReceptionListReader>().ReadLogAsync(session, id, kind, cursor, c.RequestAborted);
+        if (await Reject(c, r.Status)) return;
+        var p = r.Page!;
+        if (kind == ReceptionListReader.KindReads)
+            await c.Response.WriteAsJsonAsync(new { reads = p.Reads.Select(x => new { at = x.At, displayName = x.DisplayName, actorDisplayName = x.ActorDisplayName }), next = p.Next }, c.RequestAborted);
+        else
+            await c.Response.WriteAsJsonAsync(new { history = p.History.Select(x => new { receptionId = x.ReceptionId, userId = x.UserId, at = x.At, actorDisplayName = x.ActorDisplayName, method = x.Method, cancelledAt = x.CancelledAt, cancelledByDisplayName = x.CancelledByDisplayName }), next = p.Next }, c.RequestAborted);
+    }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);
 
@@ -78,7 +118,8 @@ public static class ReceptionListEndpoints
                 lastRead = p.LastRead is null ? null : new { at = p.LastRead.At, actorDisplayName = p.LastRead.ActorDisplayName }
             }),
             reads = v.Reads.Select(x => new { at = x.At, displayName = x.DisplayName, actorDisplayName = x.ActorDisplayName }),
-            history = v.History.Select(x => new { receptionId = x.ReceptionId, userId = x.UserId, at = x.At, actorDisplayName = x.ActorDisplayName, method = x.Method, cancelledAt = x.CancelledAt, cancelledByDisplayName = x.CancelledByDisplayName })
+            history = v.History.Select(x => new { receptionId = x.ReceptionId, userId = x.UserId, at = x.At, actorDisplayName = x.ActorDisplayName, method = x.Method, cancelledAt = x.CancelledAt, cancelledByDisplayName = x.CancelledByDisplayName }),
+            readsNext = v.ReadsNext, historyNext = v.HistoryNext
         }, c.RequestAborted);
     }
 }
