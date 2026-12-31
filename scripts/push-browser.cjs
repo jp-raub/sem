@@ -267,6 +267,21 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   lap('遅れた401');
  }
 
+ // ================= 11c. ログアウト→再ログインのあとに、前のセッションの遅れた401が届いても、ログイン後の画面を作り直さない =================
+ {
+  let release; const gate = new Promise(r => { release = r; }); let held = 0;
+  const hold = async route => { if (held++ === 0) { await gate; await route.fulfill({ status: 401, body: '' }).catch(() => {}); } else await route.continue().catch(() => {}); };
+  await page.route('**/api/ui/account/recovery', hold);
+  await enterScreen();
+  for (let i = 0; i < 50 && held === 0; i++) await page.waitForTimeout(100);
+  check(held > 0, '（前提）マイアカウントはアカウント復旧の状態を読みに行く（最初の応答だけ保留した）');
+  await logout(); await login(); await page.waitForSelector('#signed-in-person', { state: 'visible' });
+  release(); await page.waitForTimeout(1500);
+  check(await page.locator('#login-form').count() === 0 && await page.locator('#signed-in-person').isVisible(), '再ログインのあとに前のセッションの遅れた401が届いても、ログイン後の画面のまま（ログイン画面へ戻さない）');
+  await page.unroute('**/api/ui/account/recovery', hold);
+  lap('再ログイン後の遅れた401');
+ }
+
  // ================= 12. unsubscribeが固まる：2秒で打ち切ってログアウトを続行 =================
  await enterScreen(); await page.click('#enable-push'); await waitBinding('登録済み');
  sim.hangUnsub = 8000;
