@@ -10,7 +10,7 @@ namespace Sem.Web.Runtime;
 public static partial class AdminApprovalLink
 {
     public const int ScanMax = 500;
-    [GeneratedRegex(@"^(deletion|recovery|invitation|selfRelease|partException)/[A-Za-z0-9-]{1,64}\z")] private static partial Regex RefPattern();
+    [GeneratedRegex(@"^(deletion|recovery|invitation|selfRelease|partException)/[A-Za-z0-9:-]{1,64}\z")] private static partial Regex RefPattern();
     public static bool IsRef(string? reference) => reference is not null && RefPattern().IsMatch(reference);
 
     /// <summary>リンク。参照が解決できないとき（申請が処理済みなど）は、承認待ちボックスの一覧のリンクにする。オリジンが使えなければ null。</summary>

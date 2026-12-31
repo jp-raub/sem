@@ -44,6 +44,9 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  // 監査ログの閲覧（WP14 PR③）は event-admin-browser.cjs が実サーバーで確認する。この検査は読取制限（IP共通の固定窓180回/分）の余裕が小さく、編集modeへ入るたびの読取が1回増えると届くため、空の固定応答を返してサーバーへ送らない。
  // 「あなたへの通知」タブ（T65 PR-4）の取得も、イベントを開くたびの読取を増やすため同じ理由で固定応答（旧方式）にする。タブの検査は event-notification-tab-browser.cjs が実サーバーで行う。
  await page.route('**/api/ui/events/*/notification-settings', route => route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"mode":"legacy"}' }) : route.fallback());
+ // 取込モーダルは公開Spreadsheet URLの欄を出すかを import/options で読む（QRQ17）。読取の窓を食わないよう固定応答（有効）にし、無効（欄を隠す）は下の7cで確かめる。
+ let sheetOptionEnabled = true;
+ await page.route('**/api/ui/events/*/timetable/import/options', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify({ sheetImportEnabled: sheetOptionEnabled }) }));
  await page.route('**/api/ui/events/*/audit', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: '{"actors":[],"next":null,"rows":[],"truncated":false}' }));
  await page.route('**/api/auth/csrf', async route => { if (tokenText) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: tokenText }); const r = await route.fetch(); tokenText = await r.text(); await route.fulfill({ response: r, body: tokenText }); });
  const csrf = async () => { if (!tokenText) tokenText = await (await context.request.get(base + '/api/auth/csrf')).text(); return JSON.parse(tokenText).token; };
@@ -339,6 +342,10 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await injectPreview(async route => { const r = await route.fetch(); const j = await r.json(); j.timetableVersion = '0'.repeat(64); await route.fulfill({ response: r, body: JSON.stringify(j) }); }, async () => { await page.locator('#parse-import').click(); await page.waitForFunction(() => !document.querySelector('#parse-import').disabled && document.querySelector('#modal-error').textContent !== ''); });
  check((await modalError()).includes('他の操作で更新されています') && !(await submitOn()) && await page.locator('#import-preview table').count() === 0, '編集中の版と違う（他の操作で更新済み）プレビューは採用せず、取り直しを案内');
  await closeModal();
+ // ---- 7c. 取込が無効（運用者が有効にしていない）のとき、公開Spreadsheet URLの欄を隠す（QRQ17）。CSVの欄は使える。
+ sheetOptionEnabled = false; await importOpen(); await page.waitForFunction(() => document.querySelector('#sheet-import')?.hidden === true);
+ check(!(await page.locator('#sheet-url').isVisible()) && !(await page.locator('#fetch-sheet').isVisible()) && await page.locator('#import-text').isVisible() && await page.locator('#parse-import').isVisible(), '取込が無効のときは公開Spreadsheet URLの欄を隠し、CSVの欄は使える');
+ await closeModal(); sheetOptionEnabled = true;
  // 401：再ログインを案内
  await importOpen(); await page.locator('#import-text').fill(csv('Song,IMP401,,3:00,,Vo'));
  await injectPreview(json(401, { error: 'x' }), async () => { await page.locator('#parse-import').click(); await page.waitForSelector('#login-form'); });

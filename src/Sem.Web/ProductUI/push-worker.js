@@ -5,7 +5,7 @@
 // キャッシュ・fetchの横取り・バックグラウンド同期は一切しない。本文は表示にだけ使い、保存・送信しない。秘密値（endpoint・鍵）は扱わない。
 const FALLBACK = { title: 'SEM', body: 'SEMからの通知があります', tag: 'sem-push' };
 const ADMIN_TAG = 'sem-push-admin'; // 管理者向けの通知（承認の依頼）のtag。クリック先の選択にだけ使う（URLは本文から取らない）
-const ADMIN_REF = /^(deletion|recovery|invitation|selfRelease|partException)\/[A-Za-z0-9-]{1,64}$/; // 本文の ref の形。承認待ちボックスの申請を指す固定の形だけ（URLは受け取らない）
+const ADMIN_REF = /^(deletion|recovery|invitation|selfRelease|partException)\/[A-Za-z0-9:-]{1,64}$/; // 本文の ref の形。承認待ちボックスの申請を指す固定の形だけ（URLは受け取らない）
 const MAX_TITLE = 40, MAX_BODY = 120; // 文字数（コードポイント）。サーバー側の固定文はこの範囲に収める
 const KIND = /^[a-z][a-z0-9-]{0,19}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u; // 制御・書式（双方向制御・ゼロ幅・BOM）・行／段落区切り・孤立サロゲートを含む文字列は表示しない
