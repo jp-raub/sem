@@ -640,11 +640,14 @@ window.SemAdminUsers=(()=>{
  const DF_KINDS={'push-manual':'任意通知（Push）','push-event':'開催・準備・開始の通知（Push）','mail-business':'登録・解除のメール','mail-digest':'日次ダイジェスト（メール）','mail-event':'開催・準備・開始のメール','mail-rollback':'ロールバックの知らせ（メール）','mail-manual':'任意通知（メール）'};
  const DF_REASONS={Permanent:'送信先に恒久的に拒否された',RetryLimit:'再試行の上限（5回）に達した',RetryWindow:'再試行の期限を過ぎた',Expired:'期限を過ぎた',Gone:'端末の購読が失効していた',Payload:'本文を作れなかった',Other:'その他'};
  const DF_TTL=60000;
- let df={state:'idle',data:null,at:0,seq:0,only:false};
+ let df={state:'idle',data:null,at:0,seq:0,only:false,flt:{kind:'',state:'',from:'',to:'',limit:'10'}};
+ // 絞り込みの指定があるか（既定は直近10件・条件なし）。あるときだけ、サーバーへ条件を送る。
+ const dfFiltered=()=>{const f=df.flt;return f.kind!==''||f.state!==''||f.from!==''||f.to!==''||f.limit!=='10';};
+ const dfQuery=()=>{const f=df.flt,q=new URLSearchParams();for(const k of ['kind','state','from','to','limit'])if(f[k]!==''&&!(k==='limit'&&f[k]==='10'))q.set(k,f[k]);const t=q.toString();return t?'?'+t:'';};
  const dfAt=iso=>{const t=Date.parse(iso);if(!Number.isFinite(t))return '';return new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
- const dfValid=v=>keys(v,'counts,recent,sentRecent')&&Array.isArray(v.counts)&&v.counts.length===7&&Object.keys(DF_KINDS).every((k,i)=>keys(v.counts[i],'expired,failed,kind,sent')&&v.counts[i].kind===k&&Number.isSafeInteger(v.counts[i].sent)&&v.counts[i].sent>=0&&Number.isSafeInteger(v.counts[i].failed)&&v.counts[i].failed>=0&&Number.isSafeInteger(v.counts[i].expired)&&v.counts[i].expired>=0)
-  &&Array.isArray(v.recent)&&v.recent.length<=10&&v.recent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&(r.state==='failed'||r.state==='expired')&&typeof r.reason==='string'&&/^[A-Za-z]{1,24}$/.test(r.reason))
-  &&Array.isArray(v.sentRecent)&&v.sentRecent.length<=10&&v.sentRecent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&r.state==='sent'&&r.reason==='None');
+ const dfValid=v=>(keys(v,'counts,recent,sentRecent')||keys(v,'counts,matched,recent,sentRecent')&&Number.isSafeInteger(v.matched)&&v.matched>=0)&&Array.isArray(v.counts)&&v.counts.length===7&&Object.keys(DF_KINDS).every((k,i)=>keys(v.counts[i],'expired,failed,kind,sent')&&v.counts[i].kind===k&&Number.isSafeInteger(v.counts[i].sent)&&v.counts[i].sent>=0&&Number.isSafeInteger(v.counts[i].failed)&&v.counts[i].failed>=0&&Number.isSafeInteger(v.counts[i].expired)&&v.counts[i].expired>=0)
+  &&Array.isArray(v.recent)&&v.recent.length<=100&&v.recent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&(r.state==='failed'||r.state==='expired')&&typeof r.reason==='string'&&/^[A-Za-z]{1,24}$/.test(r.reason))
+  &&Array.isArray(v.sentRecent)&&v.sentRecent.length<=100&&v.sentRecent.every(r=>keys(r,'at,kind,reason,state')&&typeof r.at==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(r.at)&&DF_KINDS[r.kind]!==undefined&&r.state==='sent'&&r.reason==='None');
  function dfPanel(){
   const {esc}=env;
   const head='<h2>通知メール送信履歴</h2><p class="tiny muted">メール・Pushの送信の履歴です。送れたもの（成功）、送れなかったもの（失敗）、期限までに送れなかったもの（期限切れ）の件数と、直近の記録を示します。記録が残っている範囲（古い記録は自動で消えます）の数で、宛先や本文は表示しません。時刻は、成功は送信（受理）の時刻、失敗は最後の送信予定の時刻です。</p>';
@@ -653,9 +656,11 @@ window.SemAdminUsers=(()=>{
   if(!df.data)return `<section class="panel" id="admin-delivery-failures">${head}</section>`;
   const c=df.data.counts,total=c.reduce((n,x)=>n+x.failed+x.expired,0),sentTotal=c.reduce((n,x)=>n+x.sent,0);
   const rows=c.map(x=>`<tr><th scope="row">${esc(DF_KINDS[x.kind])}</th><td>${x.sent}</td><td>${x.failed}</td><td>${x.expired}</td></tr>`).join('');
-  const hist=(df.only?df.data.recent:[...df.data.recent,...df.data.sentRecent].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)).slice(0,20);
+  const hist=(df.only?df.data.recent:[...df.data.recent,...df.data.sentRecent].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)).slice(0,dfFiltered()?Number(df.flt.limit):20);
   const word=r=>r.state==='sent'?'成功':r.state==='expired'?'期限切れ':'失敗';
-  const recent=`<h3>直近の履歴</h3><p class="tiny"><label><input type="checkbox" id="delivery-failures-only" ${df.only?'checked':''}> 失敗だけを表示する</label></p>${hist.length?`<div class="table-wrap"><table id="delivery-failures-recent"><thead><tr><th scope="col">時刻</th><th scope="col">種類</th><th scope="col">結果</th><th scope="col">理由</th></tr></thead><tbody>${hist.map(r=>`<tr data-result="${r.state}"><td>${esc(dfAt(r.at))}</td><td>${esc(DF_KINDS[r.kind])}</td><td>${word(r)}</td><td>${r.state==='sent'?'―':esc(DF_REASONS[r.reason]||r.reason)}</td></tr>`).join('')}</tbody></table></div>`:`<p class="tiny muted" id="delivery-failures-empty">${df.only?'失敗の記録はありません。':'送信の記録はありません。'}</p>`}`;
+  const opt=(v,t,cur)=>`<option value="${v}"${cur===v?' selected':''}>${esc(t)}</option>`;
+  const filter=`<form class="inline-form" id="delivery-filter" novalidate><p class="tiny"><label>種類 <select id="delivery-filter-kind">${opt('','すべて',df.flt.kind)}${Object.keys(DF_KINDS).map(k=>opt(k,DF_KINDS[k],df.flt.kind)).join('')}</select></label> <label>結果 <select id="delivery-filter-state">${opt('','すべて',df.flt.state)}${opt('sent','成功',df.flt.state)}${opt('failed','失敗',df.flt.state)}${opt('expired','期限切れ',df.flt.state)}</select></label> <label>期間 <input type="date" id="delivery-filter-from" data-sem-picker="date" value="${esc(df.flt.from)}" aria-label="期間の開始日"></label>〜<label><input type="date" id="delivery-filter-to" data-sem-picker="date" value="${esc(df.flt.to)}" aria-label="期間の終了日"></label> <label>表示件数 <select id="delivery-filter-limit">${['10','20','50','100'].map(n=>opt(n,n+'件',df.flt.limit)).join('')}</select></label> <button type="button" id="delivery-filter-apply">絞り込む</button> <button type="button" id="delivery-filter-reset"${dfFiltered()?'':' disabled'}>条件をリセット</button></p></form>${dfFiltered()&&typeof df.data.matched==='number'?`<p class="tiny" id="delivery-filter-count" role="status">条件に合う記録は${df.data.matched}件です（新しい順に${hist.length}件を表示）。</p>`:''}`;
+  const recent=`<h3>直近の履歴</h3>${filter}<p class="tiny"><label><input type="checkbox" id="delivery-failures-only" ${df.only?'checked':''}> 失敗だけを表示する</label></p>${hist.length?`<div class="table-wrap"><table id="delivery-failures-recent"><thead><tr><th scope="col">時刻</th><th scope="col">種類</th><th scope="col">結果</th><th scope="col">理由</th></tr></thead><tbody>${hist.map(r=>`<tr data-result="${r.state}"><td>${esc(dfAt(r.at))}</td><td>${esc(DF_KINDS[r.kind])}</td><td>${word(r)}</td><td>${r.state==='sent'?'―':esc(DF_REASONS[r.reason]||r.reason)}</td></tr>`).join('')}</tbody></table></div>`:`<p class="tiny muted" id="delivery-failures-empty">${df.only?'失敗の記録はありません。':'送信の記録はありません。'}</p>`}`;
   const note=df.state==='error'?'<p role="alert" id="delivery-failures-error" class="tiny error">更新できませんでした。表示は前回の読み込み時のものです。</p>':'';
   return `<section class="panel" id="admin-delivery-failures">${head}${note}<p id="delivery-failures-summary" role="status">${total===0?'失敗・期限切れの記録はありません。':`失敗・期限切れの記録が合計${total}件あります。`}成功は合計${sentTotal}件です。</p><div class="table-wrap"><table id="delivery-failures-counts"><thead><tr><th scope="col">種類</th><th scope="col">成功</th><th scope="col">失敗</th><th scope="col">期限切れ</th></tr></thead><tbody>${rows}</tbody></table></div>${recent}<div class="actions"><button type="button" id="delivery-failures-reload" class="compact" ${df.state==='loading'?'disabled':''}>更新</button></div></section>`;
  }
@@ -664,10 +669,10 @@ window.SemAdminUsers=(()=>{
   if(!force&&df.data&&Date.now()-df.at<DF_TTL)return;
   const seq=++df.seq;df.state='loading';dfRender(false);
   try{
-   const r=await fetch('/api/ui/admin/delivery-failures',{cache:'no-store',credentials:'same-origin'});
+   const r=await fetch('/api/ui/admin/delivery-failures'+dfQuery(),{cache:'no-store',credentials:'same-origin'});
    if(r.status===401){env.unauthorized();return;}
    if(!r.ok)throw Error('delivery-failures');
-   const t=await r.text();if(t.length>8192)throw Error('delivery-failures');
+   const t=await r.text();if(t.length>65536)throw Error('delivery-failures');
    const v=JSON.parse(t);if(!dfValid(v))throw Error('delivery-failures');
    if(seq!==df.seq)return;df.data=v;df.at=Date.now();df.state='ok';
   }catch{if(seq!==df.seq)return;df.state='error';}
@@ -681,7 +686,7 @@ window.SemAdminUsers=(()=>{
   if(had||restoreFocus&&document.activeElement===document.body)env.app.querySelector('#delivery-failures-reload')?.focus({preventScroll:true});
  }
  function mountDelivery(slot,{esc,unauthorized}){env=Object.assign(env||{},{app:slot,esc,unauthorized});slot.innerHTML=dfPanel();dfBind();dfLoad(false);}
- function dfBind(){env.app?.querySelector('#delivery-failures-reload')?.addEventListener('click',()=>dfLoad(true));env.app?.querySelector('#delivery-failures-only')?.addEventListener('change',e=>{df.only=e.target.checked;dfRender(false);env.app.querySelector('#delivery-failures-only')?.focus({preventScroll:true});});}
+ function dfBind(){env.app?.querySelector('#delivery-failures-reload')?.addEventListener('click',()=>dfLoad(true));const q=s=>env.app?.querySelector(s);q('#delivery-filter-apply')?.addEventListener('click',()=>{const g=id=>q('#delivery-filter-'+id)?.value||'';const f={kind:g('kind'),state:g('state'),from:g('from'),to:g('to'),limit:g('limit')||'10'};if(f.from&&f.to&&f.from>f.to){const s=q('#delivery-failures-status')||q('#delivery-filter-count');if(s)s.textContent='期間の開始日は終了日以前にしてください。';return;}df.flt=f;dfLoad(true);});q('#delivery-filter-reset')?.addEventListener('click',()=>{df.flt={kind:'',state:'',from:'',to:'',limit:'10'};dfLoad(true);});env.app?.querySelector('#delivery-failures-only')?.addEventListener('change',e=>{df.only=e.target.checked;dfRender(false);env.app.querySelector('#delivery-failures-only')?.focus({preventScroll:true});});}
 
  // ---- プロフィールの追加設問（WP13 PR④） ----
  const QT={Text:'自由記述',YesNo:'YES / NO'},QUESTION_MAX=50;
