@@ -249,6 +249,42 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(!secret.some(s => logs.some(l => l.includes(s))) && !logs.some(l => /PROTECTED_SENTINEL/.test(l)), 'consoleに管理者の氏名・メール・保護トークンを出さない');
  lap('トークン残留');
 
+ // ---- 9b カメラ読取り：カメラの映像を模擬（canvas）して、読めたリンクが入力欄へ入るだけで自動送信されないこと／拒否時は手入力へ案内／閉じると止まること ----
+ {
+  const CAM_PNG = 'data:image/png;base64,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', CAM_LINK = 'https://example.test/#/checkin?token=SYNTHETICcameraSCANtokenAAAAAAAAAAAAAAAAAAAA';
+  const installCam = async mode => page.evaluate(async ([png, mode]) => {
+   if (!window.__camCv) {
+    const img = new Image(); img.src = png; await img.decode();
+    const cv = window.__camCv = document.createElement('canvas'); cv.width = cv.height = 480; const cx = cv.getContext('2d');
+    window.__camDraw = setInterval(() => { cx.fillStyle = '#fff'; cx.fillRect(0, 0, 480, 480); cx.drawImage(img, 20, 20, 440, 440); }, 80);
+    window.__camStops = 0; window.__camAsked = 0;
+   }
+   navigator.mediaDevices.getUserMedia = async c => {
+    window.__camAsked++; window.__camConstraint = JSON.stringify(c);
+    if (mode === 'deny') { const e = new Error('denied'); e.name = 'NotAllowedError'; throw e; }
+    const s = window.__camCv.captureStream(10); s.getTracks().forEach(t => { const o = t.stop.bind(t); t.stop = () => { window.__camStops++; o(); }; }); return s;
+   };
+  }, [CAM_PNG, mode]);
+  const reads0 = readPosts().length;
+  await installCam('ok'); await openScan();
+  check(await page.locator('#scan-camera-toggle').textContent() === 'カメラで読み取る' && await page.locator('#scan-token').count() === 1, '入力の画面に「カメラで読み取る」があり、貼付の欄も残る');
+  await page.locator('#scan-camera-toggle').click();
+  await page.waitForFunction(l => document.querySelector('#scan-token')?.value === l, CAM_LINK, { timeout: 30000 });
+  check(await page.evaluate(() => document.querySelector('#dialog-title').textContent) === TITLE_IN && readPosts().length === reads0, 'QRを読み取ると入力欄へ入るだけで、自動では送らない（読取りPOSTなし）');
+  check(await page.evaluate(() => window.__camStops >= 1 && document.querySelector('#scan-camera')?.hidden === true && document.querySelector('#scan-camera-toggle').textContent === 'カメラで読み取る'), '読み取れたらカメラ（トラック）を止める');
+  check((await page.locator('#dialog-body').innerText()).includes('QRを読み取りました') && (await page.evaluate(() => JSON.parse(window.__camConstraint))).audio === false, '読取りの案内を出し、音声は要求しない');
+  await page.locator('#scan-token').fill(''); await closeDialog();
+  await installCam('deny'); await openScan(); await page.locator('#scan-camera-toggle').click();
+  await page.waitForFunction(() => document.querySelector('#scan-camera')?.innerText.includes('許可されていません'));
+  check(await page.locator('#scan-token').isEnabled() && await page.locator('#modal-submit').isEnabled(), 'カメラを拒否されても、貼付・手入力へ案内し、操作は続けられる');
+  await closeDialog();
+  await installCam('ok'); const stops0 = await page.evaluate(() => window.__camStops); await openScan(); await page.locator('#scan-camera-toggle').click();
+  await page.waitForFunction(() => document.querySelector('#scan-token')?.value !== undefined && window.__camAsked >= 3);
+  await page.locator('#scan-token').fill(''); await page.locator('#scan-camera-toggle').click().catch(() => {});
+  await closeDialog();
+  check(await page.evaluate(n => window.__camStops >= n, stops0), 'モーダルを閉じるとカメラが止まる');
+  await page.evaluate(() => { clearInterval(window.__camDraw); });
+ }
  // ---- 10 直接リンク：自動で読み取らず、tokenをURLから消し、「受付担当者に提示してください」だけを表示 ----
  const nr = readPosts().length, nd = donePosts().length;
  await page.goto(base + '/#/checkin?token=' + T.A);
