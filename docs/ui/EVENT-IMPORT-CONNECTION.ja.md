@@ -133,6 +133,7 @@ PR②（反映）でも同じ関数を再利用する。次のいずれかなら
 - **API**：`POST /api/ui/events/{id}/timetable/import/sheet-preview`、本文 `{ "url": "<文字列>" }` だけ（8KiB・余分な項目は400 `body`）。応答200は `import/preview` と同じ形。境界・Origin・CSRF・`no-store`・クエリ400は同じ。流量はIP別が既存、ユーザー別が `SheetImportUserPermitLimit`（既定6/分。外向き通信を伴うためCSVより低い）。
 - **処理順**：401／権限404（非担当・不明は同じ本文）→ 形式400（`body`・`url`）→ **無効なら409 `sheetUnavailable`** → 進行開始409／取込資格409（`PreflightAsync`。**資格がなければ外向き通信しない**。DBのスナップショットは通信の前に閉じる）→ 取得（失敗は **502 `sheetFetch`**、`reason`＝`notPublic`｜`tooLarge`｜`notCsv`｜`unreachable`）→ CSVと同じ文字検査（400 `encoding`）→ 解析・プレビュー（資格は解析時に再確認）。
 - **既定は無効**：`EventAdminOptions.SheetImportEnabled`（環境変数 `SEM_SHEET_IMPORT=1` で運用者が明示。未設定なら常に409 `sheetUnavailable`）。外向きHTTPS（docs.google.com:443）を許す配置でだけ有効にする。
+- **無効のときは欄を隠す（QRQ17＝A）**：取込モーダルを開くと `GET /api/ui/events/{id}/timetable/import/options`（権限は取込と同じ。401／404。クエリ・本文は400。読取の窓 `sem-event-read`）で `{ "sheetImportEnabled": bool }` だけを読み、`false` のときは「Google Spreadsheetから読み込む」の欄（`#sheet-import`）を隠してCSVだけを出す。読めなかったとき（通信失敗・形式違い）は隠さず、送ったときの409の案内に任せる。有効になる条件は、運用者が環境変数 `SEM_SHEET_IMPORT=1` を設定したときだけ（上の「既定は無効」。切替は `scripts/ops/sheet-import-switch.sh`）。
 - **SSRF対策**（`Runtime/EventTimetableSheetFetcher.cs`。外向き通信はこの1ファイルと既存の `HttpPushSender` だけ）：
   1. 利用者のURLは検査だけに使う：https・ホストが `docs.google.com` の完全一致・既定ポート・userinfoなし・パスが `/spreadsheets/d/{ID(20〜100字の英数-_)}` ・gidは数字だけ（#でも?でも可。複数は不可）・2000字以下・制御文字なし。
   2. 取得先は**IDとgidだけから**組み立てる：`https://docs.google.com/spreadsheets/d/{ID}/export?format=csv[&gid=N]`。利用者の文字列をそのまま送らない。

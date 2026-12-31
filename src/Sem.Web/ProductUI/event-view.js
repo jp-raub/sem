@@ -898,6 +898,8 @@ window.SemEventView=(()=>{
   return{unknown:true,text:'タイムテーブルを保存できたかどうかを確認できませんでした。保存済みの可能性があります。「保存結果を確認する」を押すと同じ内容で再送して確認します（保存済みなら二重には保存されません）。下書きは保持しています。'};}
  // 終了予定が開始日時より前になる組み合わせは保存しない（サーバーの検査：終了予定は保存済みの開始日時以降、概要の開始日時は終了予定以前）。
  function ttPreflight(){if(imKeys(tt.work).length&&!imPhaseOk())return 'インポートを含む編集は非表示フェーズで保存してください。フェーズの下書きを非表示に戻すか、取り込んだ行を削除してください。下書きは保持しています。';const end=tt.work.settings.plannedEndAt;return end!==null&&Date.parse(end)<Date.parse(ttStart().scheduledDate)?'終了予定が開始日時より前になるため保存できません。基本設定の終了予定時刻か概要の開始日時を見直してください。下書きは保持しています。':null;}
+ // 公開Spreadsheet URLの欄は、運用者が取込を有効にしていないとき隠す（QRQ17＝A）。確認できないとき（通信失敗・形式違い）は隠さず、送ったときのサーバーの案内に任せる。
+ async function imSheetOption(m){try{const r=await fetch('/api/ui/events/'+encodeURIComponent(m.s.eventId)+'/timetable/import/options',{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const b=await r.json();if(im!==m||!b||typeof b!=='object'||Object.keys(b).join(',')!=='sheetImportEnabled'||typeof b.sheetImportEnabled!=='boolean'||b.sheetImportEnabled)return;const box=document.querySelector('#sheet-import');if(box)box.hidden=true;}catch{}}
  // ---- タイムテーブルのインポート（WP21 PR③）。採用mockの「未登録データを追加インポート」（CSVファイル／貼付け→検証・プレビュー→下書きへ追加）の最終DOMだけを使い、
  // 接続先は POST .../timetable/import/preview（プレビュー。サーバーは何も書かない）と、既存の POST .../timetable（保存。省略可能な import.keys を付ける）の2つだけ。
  // 「下書きへ追加」はメモリ上の下書きへ新規行（key 'imp-…'・imp:true）を足すだけで、保存は編集barの「変更を保存」。取込行を下書きから消す（削除・キャンセル）と keys から外れる。
@@ -937,6 +939,7 @@ window.SemEventView=(()=>{
   text.oninput=()=>imInvalidate(m);
   document.querySelector('#sheet-url').oninput=()=>imInvalidate(m);
   document.querySelector('#fetch-sheet').onclick=()=>imPreview(m,'sheet');
+  imSheetOption(m);
   document.querySelector('#import-file').onchange=ev=>imFile(m,ev.target);
   document.querySelector('#parse-import').onclick=()=>imPreview(m);
   text.focus();}
