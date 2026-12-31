@@ -125,6 +125,26 @@ static partial class BackupRunnerChecks
             _ => Array.Empty<object>() }) });
         var failed = ServiceSettingsRestorer.Apply(l.Db, bad, "synthetic", SsNow, dryRun: false);
         Check(failed.Stage == "failed" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "C名" && NoLeak(l, failed.Stage), "途中で失敗したら全体を取り消す（先に書いた共通設定も戻らず元のまま）");
+        // 古い版で取った保管（あとから増えた表・列が無い）を、migrationのあとに戻す：表が無ければ今のまま、列が無ければ既定。
+        var legacyNode = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject();
+        var legacyTables = legacyNode["tables"]!.AsObject();
+        legacyTables.Remove("CheckinItemPresets"); legacyTables.Remove("EventPresetSections");
+        foreach (var row in legacyTables["ServiceSettings"]!.AsArray()) row!.AsObject().Remove("DailyDigestMinuteJst");
+        foreach (var row in legacyTables["SiteThemePreferences"]!.AsArray()) { row!.AsObject().Remove("CustomCss"); row!.AsObject().Remove("CustomCssEnabled"); }
+        var legacy = System.Text.Encoding.UTF8.GetBytes(legacyNode.ToJsonString());
+        Exec(l.Db, "UPDATE \"ServiceSettings\" SET \"DailyDigestMinuteJst\"=30");
+        Exec(l.Db, "UPDATE \"CheckinItemPresets\" SET \"Text\"='今の項目' WHERE \"Id\"='c1'");
+        Exec(l.Db, "UPDATE \"EventPresetSections\" SET \"Body\"='{\"now\":1}' WHERE \"Section\"='Phase'");
+        var legacyDry = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: true);
+        Check(legacyDry.Stage == "ok", "古い版の保管（表・列が足りない）でも試算できる。実際：" + legacyDry.Stage);
+        var legacyDone = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: false);
+        Check(legacyDone.Stage == "ok" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "A名", "古い版の保管でも、ある表は戻る");
+        Check(Scalar(l.Db, "SELECT \"DailyDigestMinuteJst\" FROM \"ServiceSettings\"") == 0, "古い保管に無い列は、その時点では既定（ダイジェストの分は0）へ戻る");
+        Check(Q(l, "SELECT \"Text\" FROM \"CheckinItemPresets\" WHERE \"Id\"='c1'") == "今の項目" && Q(l, "SELECT \"Body\" FROM \"EventPresetSections\" WHERE \"Section\"='Phase'") == "{\"now\":1}",
+            "古い保管に無い表（チェックイン項目・雛形の節）は、今のまま残る");
+        var noBase = System.Text.Encoding.UTF8.GetBytes(Mutate2(n => n["tables"]!.AsObject().Remove("ServiceSettings")));
+        Check(ServiceSettingsRestorer.Apply(l.Db, noBase, "synthetic", SsNow, dryRun: true).Stage == "schema", "共通設定の無い保管は戻さない（schema）");
+        string Mutate2(Action<System.Text.Json.Nodes.JsonObject> f) { var n = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject(); f(n); return n.ToJsonString(); }
         // 改ざん（チェックサム）
         var dir = Path.Combine(l.Bk, snap.Name!); File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"schema\":1,\"tables\":{}}");
         Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "checksum", "中身が書き換わった保管は戻せない（checksum）");
