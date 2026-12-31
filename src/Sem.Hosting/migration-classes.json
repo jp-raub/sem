@@ -1056,6 +1056,21 @@
       "authSafe": true,
       "sha256": "3b5951b23561ba66e3f94ca6687f5448d1adeaa18c75b796b6a7d702d8ccdfd1",
       "note": "表 EventQuestions のCHECK CK_EventQuestions_PublicText を「PublicText=0 OR (Type='Text' AND Public=1)」から「PublicText=0 OR Type='Text'」へ緩める（設問の本文の公開を、集計の公開と別に選べるようにする。QRQ15）。緩めるだけで既存の行はすべて新しい条件を満たす。表の再作成（行はそのまま移す）。FK EventQuestionAnswers は変えない。認証表は変えない。区分は manual（CHECKの変更を含むため）。"
+    },
+    {
+      "id": "20261231193406_AddCombinedPartRequests",
+      "class": "manual",
+      "kinds": [
+        "check-widen-rebuild",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [
+        "ApprovalRecords"
+      ],
+      "authSafe": true,
+      "sha256": "84e03a09b8e49fd25f06d2c4cfa85beea5e075261efa62b95d879b349535162b",
+      "note": "表 PartExceptionRequests（兼務の例外の申請）の追加と、ApprovalRecords の Kind のCHECKへ PartException を足す（SQLiteのため表の作り直し。列・行・索引は変えない）。FK は SessionEvents・AspNetUsers で Restrict。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

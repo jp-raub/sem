@@ -42,6 +42,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<DeletedAccount> DeletedAccounts => Set<DeletedAccount>();
     public DbSet<AccountRecoveryRequest> AccountRecoveryRequests => Set<AccountRecoveryRequest>();
     public DbSet<SelfReleaseRequest> SelfReleaseRequests => Set<SelfReleaseRequest>();
+    public DbSet<PartExceptionRequest> PartExceptionRequests => Set<PartExceptionRequest>();
     public DbSet<ApprovalRecord> ApprovalRecords => Set<ApprovalRecord>();
     public DbSet<AdminNotificationPreference> AdminNotificationPreferences => Set<AdminNotificationPreference>();
     public DbSet<AdminNotificationDelivery> AdminNotificationDeliveries => Set<AdminNotificationDelivery>();
@@ -1086,6 +1087,26 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             t.HasCheckConstraint("CK_SelfReleaseRequest_At", "\"CreatedAt\">0 AND length(\"Target\")>0");
         });
 
+        b.Entity<PartExceptionRequest>().HasKey(x => x.Id);
+        b.Entity<PartExceptionRequest>().Property(x => x.Id).HasMaxLength(64);
+        b.Entity<PartExceptionRequest>().Property(x => x.EventId).HasMaxLength(64);
+        b.Entity<PartExceptionRequest>().Property(x => x.UserId).HasMaxLength(450);
+        b.Entity<PartExceptionRequest>().Property(x => x.SlotId).HasMaxLength(128);
+        b.Entity<PartExceptionRequest>().Property(x => x.Reason).HasMaxLength(500);
+        b.Entity<PartExceptionRequest>().Property(x => x.Status).HasMaxLength(16);
+        b.Entity<PartExceptionRequest>().Property(x => x.DecidedBy).HasMaxLength(450);
+        b.Entity<PartExceptionRequest>().HasOne<SessionEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<PartExceptionRequest>().HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<PartExceptionRequest>().HasIndex(x => new { x.EventId, x.Status });
+        b.Entity<PartExceptionRequest>().HasIndex(x => new { x.EventId, x.UserId, x.SlotId }).IsUnique().HasFilter("\"Status\"='Pending'");
+        b.Entity<PartExceptionRequest>().ToTable("PartExceptionRequests", t =>
+        {
+            t.HasCheckConstraint("CK_PartExceptionRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
+            t.HasCheckConstraint("CK_PartExceptionRequest_Reason",
+                "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+            t.HasCheckConstraint("CK_PartExceptionRequest_At", "\"CreatedAt\">0 AND length(\"SlotId\")>0");
+        });
+
         b.Entity<ApprovalRecord>().HasKey(x => x.Id);
         b.Entity<ApprovalRecord>().Property(x => x.Id).HasMaxLength(64);
         b.Entity<ApprovalRecord>().Property(x => x.Kind).HasMaxLength(32);
@@ -1102,7 +1123,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<ApprovalRecord>().HasIndex(x => x.ApplicantId);
         b.Entity<ApprovalRecord>().ToTable("ApprovalRecords", t =>
         {
-            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease')");
+            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease','PartException')");
             t.HasCheckConstraint("CK_ApprovalRecord_Result", "\"Result\" IN ('Approved','Rejected')");
             t.HasCheckConstraint("CK_ApprovalRecord_Text",
                 "length(\"Summary\") BETWEEN 1 AND 200 AND (\"ApplicantReason\" IS NULL OR length(\"ApplicantReason\") BETWEEN 1 AND 500) AND (\"DecisionReason\" IS NULL OR length(\"DecisionReason\") BETWEEN 1 AND 500)");

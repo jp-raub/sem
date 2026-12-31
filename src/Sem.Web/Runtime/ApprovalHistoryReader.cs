@@ -32,6 +32,7 @@ public static class ApprovalHistoryReader
         "AccountRecovery" => "削除済みアカウントの履歴の引き継ぎ",
         "InvitationRequest" => "招待リンクの依頼",
         "SelfRelease" => "登録の取り消し",
+        "PartException" => "兼務の例外",
         _ => "その他の申請",
     };
 

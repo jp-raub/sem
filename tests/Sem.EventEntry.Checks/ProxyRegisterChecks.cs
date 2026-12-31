@@ -30,10 +30,10 @@ static class ProxyRegisterChecks
         $"{{\"operationId\":\"{op ?? Op()}\",\"subjectId\":{subject},\"phaseId\":{phase},\"reason\":{reason},\"slotIds\":{slots}}}";
 
     static IDataProtector Protector(Harness h) => h.App.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
-    static Task<List<BusinessNotification>> Mails(Harness h) => h.Db(d => d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+    internal static Task<List<BusinessNotification>> Mails(Harness h) => h.Db(d => d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
     static BusinessMailOutbox.Payload? Open(Harness h, BusinessNotification n) => BusinessMailOutbox.Open(Protector(h), n.ProtectedPayload);
-    static Task<List<Audit>> Audits(Harness h) => h.Db(async d => (await d.Audits.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
-    static Task<List<RegistrationOperation>> Ops(Harness h) => h.Db(async d => (await d.RegistrationOperations.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
+    internal static Task<List<Audit>> Audits(Harness h) => h.Db(async d => (await d.Audits.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
+    internal static Task<List<RegistrationOperation>> Ops(Harness h) => h.Db(async d => (await d.RegistrationOperations.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
     static async Task<string?> Owner(Harness h, string slot) => await h.Db(async d => (await d.SongParts.AsNoTracking().SingleAsync(x => x.Id == slot)).AssignedUserId);
     static string Keys(JsonElement e) => string.Join(",", e.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 
@@ -231,6 +231,31 @@ static class ProxyRegisterChecks
         var cmp = await PReg(a, E1, sd, Phase, [S("s4", "gt"), S("s4", "dr")]);
         Check(cmp.Code == 409 && Code(cmp) == "compatibility" && cmp.Json().GetProperty("songIds").EnumerateArray().Single().GetString() == E1 + ":s4" && cmp0 == await State(h), "兼務違反（同じ曲に楽器2つ）は全件拒否（409 compatibility）");
         Check((await PReg(a, E1, sd, Phase, [S("s4", "gt"), S("s4", "vo")])).Code == 200, "声1つ＋楽器1つの兼務は通常どおり成功");
+        // 兼務の例外（partException。QRQ19）：兼務の制限だけを外す。曲数・人数・先着・フェーズ・対象者の条件は外さない。
+        var exu = await h.SeedUser("pgexc", "合成 対象ゴルフ");
+        const string EX = "pg4"; await SeedEvent(h, EX, songs: 6, admins: mgr); string X(string song, string def) => Sl(EX, song, def);
+        Check((await PReg(a, EX, sa, Phase, [X("s4", "gt")])).Code == 200, "例外の準備：他の人の枠");
+        Task<Resp> PExc(Client c, Seed subject, string phase, string[] slots, string? exOp = null, object? value = null) =>
+            c.Post(PPath(EX), new Dictionary<string, object?> { ["operationId"] = exOp ?? Op(), ["subjectId"] = subject.Id, ["phaseId"] = EX + ":" + phase, ["reason"] = ReasonSentinel, ["slotIds"] = slots, ["partException"] = value ?? true });
+        var exc0 = await State(h);
+        var excType = await PExc(m, exu, Phase, [X("s6", "gt")], value: "true"); var excOff = await PExc(m, exu, Phase, [X("s6", "gt"), X("s6", "dr")], value: false);
+        Check(excType.Code == 400 && Code(excType) == "partException" && excOff.Code == 409 && Code(excOff) == "compatibility" && exc0 == await State(h), "partException は真偽だけ（型違いは400）・false は従来どおり兼務の制限で拒否・何も書かない");
+        Check((await PExc(g, exu, Phase, [X("s6", "gt")])).Code == 404 && Code(await PExc(m, mgr, Phase, [X("s6", "gt")])) == "subjectId" && exc0 == await State(h), "例外でも一般利用者は404・自分自身は対象にできない");
+        var excOp = Op(); string[] excSlots = [X("s6", "gt"), X("s6", "dr"), X("s5", "vo")];
+        var exc = await PExc(m, exu, Phase, excSlots, excOp);
+        Check(exc.Code == 200 && J(St(exc)) == "registered,registered,registered" && exc.Json().GetProperty("ownPhaseSongs").GetInt32() == 2 && await Owner(h, X("s6", "dr")) == exu.Id, "例外：担当管理者は楽器2つの兼務を登録できる（兼務は1曲と数える）");
+        var excOps = (await Ops(h)).Where(x => x.SubjectId == exu.Id).ToList();
+        var excDetails = (await Audits(h)).Where(x => x.Id.StartsWith(excOps.Single().Id + "#", StringComparison.Ordinal)).ToDictionary(x => x.EntityId + "|" + x.Id, x => x.Detail ?? "");
+        Check(excDetails.Count == 3 && excDetails.All(x => x.Value.Contains("兼務の例外") == x.Key.StartsWith(EX + ":s6|", StringComparison.Ordinal)) && excOps[0].Reason == ReasonSentinel && (await Mails(h)).Count(x => x.UserId == exu.Id) == 1, "例外：制限を超えた曲の枠だけ監査に「兼務の例外」・理由を操作記録に残す・通知は1通");
+        var excAfter = await State(h);
+        Check(J(St(await PExc(m, exu, Phase, excSlots, excOp))) == "registered,registered,registered" && Code(await PReg(m, EX, exu, Phase, excSlots, excOp)) == "operationId" && excAfter == await State(h), "例外：同じ内容の再送は元の結果・例外の有無だけが違う再利用は409 operationId");
+        Check(J(St(await PExc(m, exu, Phase, [X("s4", "gt")]))) == "taken" && excAfter == await State(h), "例外でも他の人の枠は取れない（taken）");
+        await Activate(h, EX, "c1"); // 上限2曲
+        var excLimit = await PExc(m, exu, "c1", [X("s1", "dr"), X("s2", "dr"), X("s3", "dr")]);
+        await Activate(h, EX, "view");
+        var excClosed = await PExc(m, exu, "view", [X("s6", "vo")]);
+        Check(Code(excLimit) == "pickLimit" && Code(excClosed) == "phaseClosed" && excAfter == await State(h), "例外でも曲数の上限・受付期間外は従来どおり拒否");
+        await Activate(h, EX, Phase);
         // 先着：他人が確保済みの枠は taken（部分成功）・自分の枠は already・存在しない枠は unavailable
         var mixed = await PReg(a, E1, se, Phase, [S("s1", "gt"), S("s4", "gt"), S("s5", "gt"), S("s5", "xx")]);
         Check(mixed.Code == 200 && J(St(mixed)) == "taken,taken,registered,unavailable" && await Owner(h, S("s5", "gt")) == se.Id, "先着：確保済みの枠は taken・空き枠だけ登録・存在しない枠は unavailable（部分成功）");

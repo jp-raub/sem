@@ -254,3 +254,21 @@ public sealed class SelfReleaseRequest
     public long? DecidedAt { get; set; }
     public string? DecidedBy { get; set; }
 }
+
+/// <summary>
+/// 兼務の例外の申請（同じ曲で通常の組み合わせを超えるパート1つ。F06・QRQ19）。本人が理由を書いて申請し、そのイベントの担当管理者（または全体管理者）が承認したときに初めて登録される。
+/// 申請中も枠は確保しない。<c>SlotId</c> は演奏枠のId（本人×イベント×枠で、確認待ちは1件まで〔部分一意索引〕）。<c>Reason</c> は申請理由（3〜500字）で、判断・取り下げをすると空文字へ消去する。
+/// <c>Status</c>：Pending／Approved／Rejected／Cancelled（本人の取り下げ）。時刻はUTCのUnix秒。
+/// </summary>
+public sealed class PartExceptionRequest
+{
+    public string Id { get; set; } = "";
+    public string EventId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string SlotId { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public string Status { get; set; } = "Pending";
+    public long CreatedAt { get; set; }
+    public long? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}

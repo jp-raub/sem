@@ -439,7 +439,7 @@ static class PresetChecks
         var routes = ((IEndpointRouteBuilder)h.App).DataSources.SelectMany(s => s.Endpoints).OfType<RouteEndpoint>()
             .Select(e => (Pattern: e.RoutePattern.RawText ?? "", Methods: string.Join(",", e.Metadata.OfType<HttpMethodMetadata>().SelectMany(m => m.HttpMethods)))).ToList();
         var writers = routes.Where(r => r.Methods.Contains("POST") || r.Methods.Contains("PUT") || r.Methods.Contains("PATCH") || r.Methods.Contains("DELETE")).Select(r => r.Pattern).Where(p => p.StartsWith("/api/ui/")).ToList();
-        Check(!writers.Any(p => p.Contains("part", StringComparison.OrdinalIgnoreCase) && p != Save || p.Contains("definition", StringComparison.OrdinalIgnoreCase)), "パート・定義を書く書込みルートは /api/ui/part-presets だけ（イベント内の定義を書換えるルートは無い）");
+        Check(!writers.Any(p => p.Contains("part", StringComparison.OrdinalIgnoreCase) && p != Save && !p.Contains("/part-exception-requests", StringComparison.Ordinal) || p.Contains("definition", StringComparison.OrdinalIgnoreCase)), "パート・定義を書く書込みルートは /api/ui/part-presets だけ（兼務の例外の申請は枠・定義を書かない。イベント内の定義を書換えるルートは無い）");
         Check(routes.Count(r => r.Pattern == Save) == 1 && routes.Single(r => r.Pattern == Save).Methods == "POST", "プリセット保存は POST 1本だけ（読取は既存の作成用 editor を再利用）");
         Check(routes.Count(r => r.Pattern == Editor) == 1, "既存の作成用 editor は1本のまま");
         // 読取は既存の応答キーのまま。

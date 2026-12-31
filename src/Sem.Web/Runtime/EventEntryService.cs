@@ -21,8 +21,8 @@ public sealed record EventEntryAnswer(string QuestionId, string Value);
 /// </summary>
 public sealed record EventEntryInput(string OperationId, string PhaseId, string[] SlotIds, EventEntryAnswer[]? Answers = null, string? Comment = null, bool RequireLock = false);
 
-/// <summary>検証済みの管理者による代理登録入力（代理登録の設計書 PR③）。<c>Reason</c> はtrim済み（1〜500コードポイント）。<c>SlotIds</c> は要求の並びのまま（重複なし）。</summary>
-public sealed record ProxyRegistrationInput(string OperationId, string SubjectId, string PhaseId, string Reason, string[] SlotIds);
+/// <summary>検証済みの管理者による代理登録入力（代理登録の設計書 PR③）。<c>Reason</c> はtrim済み（1〜500コードポイント）。<c>SlotIds</c> は要求の並びのまま（重複なし）。<c>PartException</c> が真なら、同じ曲の兼務の制限だけを外す（QRQ19。曲数・人数・先着・フェーズは外さない）。</summary>
+public sealed record ProxyRegistrationInput(string OperationId, string SubjectId, string PhaseId, string Reason, string[] SlotIds, bool PartException = false);
 
 /// <summary>代理の回答更新の1件（代理登録の設計書 PR④）。<c>Value</c> はtrim済み（空文字＝消去）。<c>ExpectedAt</c> は画面が見ていた <c>EventQuestionAnswers.UpdatedAt</c>（行が無ければ空文字）。</summary>
 public sealed record ProxyAnswer(string QuestionId, string Value, string ExpectedAt);
@@ -54,7 +54,7 @@ public sealed record EventEntrySlotResult(string SlotId, string Status);
 public sealed record EventEntryResult(EventEntryStatus Status, EventEntrySlotResult[]? Results = null, int OwnPhaseSongs = 0, int MaxPicks = 0, bool SpectatorConverted = false,
     string? Code = null, string? CurrentPhaseId = null, int? CurrentSongs = null, int? RequestedSongs = null, string[]? SongIds = null,
     int AnswersSaved = 0, bool CommentPosted = false, bool CommentDeleted = false, int AnswersChanged = 0, string[]? QuestionIds = null,
-    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null, bool Waitlisted = false, string? LockExpiresAt = null, string? ServerNow = null);
+    EventReleaseItem[]? ReleaseItems = null, string[]? SlotIds = null, SelfReleaseRequestView[]? SelfRequests = null, bool Waitlisted = false, string? LockExpiresAt = null, string? ServerNow = null, PartExceptionView[]? PartExceptions = null);
 
 public sealed class EventEntryInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
@@ -193,18 +193,26 @@ public static class EventEntryRules
     }
 
     /// <summary>
-    /// 代理登録（代理登録の設計書 PR③）。<c>operationId</c>・<c>subjectId</c>・<c>phaseId</c>・<c>reason</c>・<c>slotIds</c> の5項目だけ（全て必須。余分・重複・欠落は <c>body</c>）。
+    /// 代理登録（代理登録の設計書 PR③）。<c>operationId</c>・<c>subjectId</c>・<c>phaseId</c>・<c>reason</c>・<c>slotIds</c> の5項目が必須で、任意は <c>partException</c>（真偽。兼務の例外として登録する）だけ（余分・重複・欠落は <c>body</c>）。
     /// 通知の有無を変える項目は存在せず、足しても <c>body</c> で拒否する。<c>reason</c> はtrim後1〜500コードポイント（改行・タブは可）。
     /// </summary>
     public static ProxyRegistrationInput ParseProxy(JsonElement root)
     {
-        var properties = Shape(root, ProxyRequired, []);
+        var properties = Shape(root, ProxyRequired, ["partException"]);
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
         var opId = ParseOperation(P("operationId"));
         var subject = ParseSubject(P("subjectId"));
         var phaseText = ParsePhase(P("phaseId"));
         var reason = ParseReason(P("reason"));
-        return new ProxyRegistrationInput(opId, subject, phaseText, reason, ParseSlots(P("slotIds")));
+        var slots = ParseSlots(P("slotIds"));
+        var exception = false;
+        if (properties.Any(p => p.Name == "partException"))
+        {
+            var element = P("partException");
+            if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("partException");
+            exception = element.ValueKind == JsonValueKind.True;
+        }
+        return new ProxyRegistrationInput(opId, subject, phaseText, reason, slots, exception);
     }
 
     // 代理の操作で共通の対象者ID・理由（trim後1〜500コードポイント。改行・タブは可）。
@@ -287,12 +295,39 @@ public static class EventEntryRules
         if (spectatorElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("spectator");
         var spectator = spectatorElement.ValueKind == JsonValueKind.True;
         if (slots.Length == 0 && !spectator) throw new EventEntryInputException("count");
-        // 理由（3〜500字・trim後。制御文字は改行・タブだけ許す）。判断するまで担当管理者だけが読める。
-        var reasonElement = P("reason");
-        if (reasonElement.ValueKind != JsonValueKind.String) throw new EventEntryInputException("reason");
-        var reason = reasonElement.GetString()!.Trim();
+        return new EventSelfReleaseInput(opId, phaseText, slots, spectator, ParseRequestReason(P("reason")));
+    }
+
+    // 申請の理由（3〜500字・trim後。制御文字は改行・タブだけ許す）。判断するまで管理者だけが読める。
+    static string ParseRequestReason(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.String) throw new EventEntryInputException("reason");
+        var reason = e.GetString()!.Trim();
         if (reason.Length is < 3 or > 500 || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'))) throw new EventEntryInputException("reason");
-        return new EventSelfReleaseInput(opId, phaseText, slots, spectator, reason);
+        return reason;
+    }
+
+    /// <summary>兼務の例外の申請。<c>operationId</c>・<c>phaseId</c>・<c>slotId</c>・<c>reason</c> の4項目だけ（全て必須。余分・重複・欠落は <c>body</c>）。</summary>
+    public static PartExceptionInput ParsePartException(JsonElement root)
+    {
+        var properties = Shape(root, ["operationId", "phaseId", "slotId", "reason"], []);
+        JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
+        var opId = ParseOperation(P("operationId"));
+        var phase = ParsePhase(P("phaseId"));
+        var slot = Text(P("slotId")) is { Length: >= 1 and <= IdMax } id && Clean(id) ? id : throw new EventEntryInputException("slotId");
+        return new PartExceptionInput(opId, phase, slot, ParseRequestReason(P("reason")));
+    }
+
+    /// <summary>申請の判断。<c>{approve}</c> または <c>{approve, reason}</c>（判断の理由。任意・500字まで）。</summary>
+    public static (bool Approve, string? Reason) ParseDecision(JsonElement root)
+    {
+        var properties = Shape(root, ["approve"], ["reason"]);
+        var approve = properties.Single(p => p.Name == "approve").Value;
+        string? reason = null;
+        if (approve.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("body");
+        foreach (var p in properties.Where(p => p.Name == "reason"))
+            if (p.Value.ValueKind != JsonValueKind.String || !AccountDeletionEndpoints.ReasonText(p.Value.GetString() ?? "", out reason)) throw new EventEntryInputException("body");
+        return (approve.ValueKind == JsonValueKind.True, reason);
     }
 
     /// <summary>コメントのみの投稿（WP17 PR③）。<c>operationId</c>・<c>comment</c> の2項目だけ（どちらも必須）。コメントの規則は演奏登録と共通。</summary>
@@ -412,10 +447,11 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     /// <summary>
     /// 管理者による代理登録（代理登録の設計書 PR③）。権限は全体管理者または当該イベントの担当管理者（非担当・不明は NotFound）。対象者は有効・メール確認済み・メールありで、操作者本人は不可
     /// （不明・停止中・未確認・メールなし・本人は区別せず <c>Invalid</c>＋<c>subjectId</c>）。曲数・人数・先着・兼務は本人の登録と同じコアで判定し、管理者でも回避させない。
+    /// 例外は兼務だけ：<c>PartException</c> を明示した要求は、同じ曲の兼務の制限を外して登録する（理由は必須のまま。監査の Detail に「兼務の例外」を残す。F06・QRQ19）。
     /// 本人への通知（<c>BusinessNotifications</c>。変更者の表示名つき）は操作記録と同じトランザクションで必ず積み、積めなければ全体を巻き戻して Conflict＋<c>notifyUnavailable</c>（何も保存しない）。
     /// </summary>
     public Task<EventEntryResult> ProxyRegisterAsync(AccountPasskeySession s, string eventId, ProxyRegistrationInput input, CancellationToken ct) =>
-        InTransactionAsync(() => RegisterCoreAsync(s, input.SubjectId, eventId, new EventEntryInput(input.OperationId, input.PhaseId, input.SlotIds), ct, input.Reason), ct);
+        InTransactionAsync(() => RegisterCoreAsync(s, input.SubjectId, eventId, new EventEntryInput(input.OperationId, input.PhaseId, input.SlotIds), ct, input.Reason, partException: input.PartException), ct);
 
     // 回答・コメントの検査（演奏登録・観覧申込みで共通。書込み前に呼ぶ）。回答：有効な設問（削除・使用停止でない）のIDだけ・YES/NO形式・必須は
     // 「今回の回答、無ければ保存済みの回答」が空でないこと。コメント：期限（日本時間の開催日の終わりまで。管理者は例外）。
@@ -444,7 +480,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
     // 対象者の有効性・メール確認・本人でないこと等の検査は呼出し側（代理用の入口）の責務で、このコアは subjectId を信頼する。
     // proxyReason が null でなければ管理者による代理登録（代理登録の設計書 PR③）：権限は管理者（全体／担当）、対象者の再確認、冪等キー・内容の束縛（prg:・対象者・理由）、
     // 操作記録の Reason、代理用の監査 Action・Detail、変更者の表示名つきの本人宛通知（積めなければ notifyUnavailable）が加わる。それ以外の規則（フェーズ・兼務・人数・曲数・先着）は本人の登録と同じ。
-    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventEntryInput input, CancellationToken ct, string? proxyReason = null, bool acquireLock = false)
+    async Task<EventEntryResult> RegisterCoreAsync(AccountPasskeySession s, string subjectId, string eventId, EventEntryInput input, CancellationToken ct, string? proxyReason = null, bool acquireLock = false, bool partException = false, bool checkOnly = false)
     {
         var now = clock.GetUtcNow();
         var proxy = proxyReason is not null;
@@ -467,8 +503,8 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         // 3 冪等：同じ（操作者, イベント, operationId）の記録があれば、要求の内容が一致するときだけ保存済みの行別結果を返す（集計値は現在値）。
         // 代理は接頭辞 prg: で本人の reg: と分け、内容（対象者・フェーズ・理由・枠）を RequestHash へ束縛する（別の対象者・別の理由・別の枠の再利用は409）。
         var key = (proxy ? ProxyKeyPrefix : KeyPrefix) + H(actor + "|" + eventId + "|" + input.OperationId);
-        var hash = proxy ? H("proxy\n" + subject + "\n" + proxyReason + "\n" + RequestHash(input)) : RequestHash(input);
-        var previous = acquireLock ? null : await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
+        var hash = proxy ? H((partException ? "proxyException\n" : "proxy\n") + subject + "\n" + proxyReason + "\n" + RequestHash(input)) : RequestHash(input);
+        var previous = acquireLock || checkOnly ? null : await db.RegistrationOperations.AsNoTracking().Where(o => o.Id == key).SingleOrDefaultAsync(ct);
         if (previous is not null)
         {
             if (previous.RequestHash != hash || previous.EventId != eventId || previous.ActorId != actor || previous.SubjectId != subject || previous.Kind != "Register") throw new Abort(new(EventEntryStatus.Conflict, Code: "operationId"));
@@ -518,13 +554,13 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         if (input.RequireLock && input.SlotIds.Any(id => outcome.GetValueOrDefault(id) is not (Unavailable or Already or Taken) && !(locks.TryGetValue(id, out var own1) && own1 == subject)))
             throw new Abort(new(EventEntryStatus.Conflict, Code: "lockExpired"));
 
-        // 6 兼務：曲ごとに、本人の既存枠（全フェーズ）と登録できる候補の合計が1枠、または声（Sing）1＋楽器（Play）1だけを許す。違反があれば全件拒否。
+        // 6 兼務：曲ごとに、本人の既存枠（全フェーズ）と登録できる候補の合計が1枠、または声（Sing）1＋楽器（Play）1だけを許す。違反があれば全件拒否。兼務の例外（partException）はこの判定だけを外し、7・8・10の判定は外さない。
         var violations = candidates.Select(x => x.SongId).Distinct(StringComparer.Ordinal).Where(song =>
         {
             var categories = own.Where(x => x.SongId == song).Concat(candidates.Where(x => x.SongId == song)).Select(x => definitions[x.PartDefinitionId]).ToArray();
             return !(categories.Length == 1 || categories.Length == 2 && categories.Count(c => c == "Sing") == 1 && categories.Count(c => c == "Play") == 1);
         }).Order(StringComparer.Ordinal).ToArray();
-        if (violations.Length > 0) throw new Abort(new(EventEntryStatus.Conflict, Code: "compatibility", SongIds: violations));
+        if (violations.Length > 0 && !partException) throw new Abort(new(EventEntryStatus.Conflict, Code: "compatibility", SongIds: violations));
 
         // 7 人数上限：演奏者でも観覧者でもない本人が新たに加わる場合だけ。演奏＋観覧のユニーク人数で数える（観覧→演奏の切替では増えない）。
         var spectator = await db.EventSpectators.AsNoTracking().AnyAsync(x => x.EventId == eventId && x.UserId == subject, ct);
@@ -539,6 +575,8 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         var added = candidates.Select(x => x.SongId).Where(x => !saved.Contains(x)).ToHashSet(StringComparer.Ordinal);
         if (phase.MaxPicks >= 0 && saved.Count + added.Count > phase.MaxPicks)
             throw new Abort(new(EventEntryStatus.Conflict, Code: "pickLimit", MaxPicks: phase.MaxPicks, CurrentSongs: saved.Count, RequestedSongs: added.Count));
+        // 判定だけ（兼務の例外の申請）：登録できない枠と、兼務の制限を超える曲を返し、何も書かない。
+        if (checkOnly) return new(EventEntryStatus.Ok, outcome.Select(x => new EventEntrySlotResult(x.Key, x.Value)).ToArray(), SongIds: violations);
         // 仮申し込み（ロックの取得）：ここまでの判定（フェーズ・兼務・人数・曲数）は押した時点の本登録と同じ。選んだ枠が1つでも押さえられなければ、何も書かず全体を拒否する。
         if (acquireLock) return await AcquireLocksAsync(eventId, subject, input.SlotIds, candidates, outcome, now, ct);
         var written = false; // 回答・コメントは登録が1件以上成功したときだけ同じトランザクションで書く（0件・全件拒否では書かない）
@@ -592,7 +630,7 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
             var reasonText = AuditDetailText.Reason(proxyReason);
             foreach (var slot in succeeded)
             {
-                var slotSummary = AuditDetailText.Summary("代理登録：対象＝" + subjectName, "パート＝" + AuditDetailText.Name(partNames.GetValueOrDefault(slot.PartDefinitionId), "（名称なし）"), "空き→登録", "理由＝" + reasonText);
+                var slotSummary = AuditDetailText.Summary("代理登録：対象＝" + subjectName, "パート＝" + AuditDetailText.Name(partNames.GetValueOrDefault(slot.PartDefinitionId), "（名称なし）"), violations.Contains(slot.SongId) ? "空き→登録（兼務の例外）" : "空き→登録", "理由＝" + reasonText);
                 db.Audits.Add(new Audit { Id = key + "#" + n++, ActorId = actor, Action = ProxyRegisteredAction, EntityId = slot.SongId, At = at, Detail = slotSummary });
             }
             if (converted)

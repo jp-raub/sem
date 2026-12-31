@@ -58,13 +58,13 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  await page.route(u => /\/proxy\/subject$/.test(u.pathname), handler(subjectPlan));
 
  // ---- 合成データ ----
- const mkEvent = async (title, songs, withQuestions) => {
+ const mkEvent = async (title, songs, withQuestions, pair = false) => {
   run('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?', ME);
   const editor = await apiGet('/api/ui/event-creation/editor');
-  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }] });
+  const created = await apiPost('/api/ui/events', { operationId: crypto.randomUUID(), title, scheduledDate: '2031-06-01T19:00:00+09:00', opensAt: null, location: '', presetVersion: editor.version, presetIds: [], addedParts: [{ name: 'Vo', category: 'Sing' }, ...(pair ? [{ name: 'Cho', category: 'Sing' }] : [])] });
   const E = (await created.json()).id;
   const tt = await apiGet('/api/ui/events/' + E + '/timetable/editor'), D = Object.fromEntries(tt.definitions.map(d => [d.name, d.id]));
-  const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: [D['Vo']] });
+  const song = (key, t) => ({ key, kind: 'Song', title: t, artist: '', performanceSeconds: 180, prepSeconds: 60, icon: null, parts: pair ? [D['Vo'], D['Cho']] : [D['Vo']] });
   const t = await apiPost('/api/ui/events/' + E + '/timetable', { operationId: crypto.randomUUID(), expectedVersion: tt.timetableVersion, settings: tt.settings, rows: Array.from({ length: songs }, (_, i) => song('k' + i, String.fromCharCode(65 + i))), deleted: [] });
   if (t.status() !== 200) throw Error('タイムテーブルの用意に失敗 ' + t.status());
   let Q = {};
@@ -111,6 +111,7 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  // ================= 準備 =================
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person'); await page.reload(); await page.waitForSelector('#signed-in-person');
  const { E: E2 } = await mkEvent(NAME + '（担当外）', 1, false);
+ const { E: E3 } = await mkEvent(NAME + '（兼務）', 1, false, true); // 同じ曲に声が2枠
  const { E, Q } = await mkEvent(NAME, 4, true);
  addUser('pt-aaaa', '代理テスト山田'); addUser('pt-bbbb', '代理テスト佐藤'); addUser('pt-cccc', '代理テスト<b>鈴木</b><img src=x onerror="window.__pxXss++">');
  const detail = await apiGet('/api/ui/events/' + E);
@@ -204,6 +205,20 @@ async function body({ page, context, base, check, database, errors, readLimits, 
  await page.waitForFunction(id => /代理で選択/.test(document.querySelector('[data-pm-slot="' + id + '"]')?.textContent || ''), sA);
  check(/登録を削除しました/.test(toast5), '解除の成功は応答を確認してから表示する');
  lap('代理解除');
+
+ // ---- 5b 兼務の例外（QRQ19）：サーバーが断ったあとだけチェック欄が出て、チェックして送ると登録できる ----
+ await open(E3); reset(); await enter(); await search('代理テスト'); await page.waitForFunction(() => document.querySelectorAll('#pm-candidates button').length === 3);
+ await selectCand('pt-cccc');
+ const pairSlots = (await apiGet('/api/ui/events/' + E3)).slots.map(s => s.id), ex0 = auditN('SongPartRegisteredByProxy');
+ for (const id of pairSlots) await cell(id).click();
+ await page.locator('#pm-register').click(); await page.waitForSelector('#dialog[open][data-proxy-edit="register"]');
+ check(pairSlots.length === 2 && await page.locator('#proxy-part-exception').count() === 0, '兼務の例外：最初の確認ダイアログにはチェック欄が無い');
+ await sendDialog(REASON); await page.waitForSelector('#proxy-part-exception');
+ check(!('partException' in JSON.parse(rec.reg[0].body)) && /登録は実行していません/.test(await text('#modal-error')) && assignedTo(E3, 'pt-cccc') === 0 && !(await page.locator('#proxy-part-exception').isChecked()) && await page.locator('#proxy-reason').inputValue() === REASON && await page.locator('#proxy-pick-list input:checked').count() === 2, '兼務の例外：同じ曲の声2つは断られ、何も登録しない。チェック欄が出て（初期はオフ）、理由と選択は残る');
+ await page.locator('#proxy-part-exception').check(); await page.locator('#modal-submit').click(); await dialogClosed();
+ const ex1 = JSON.parse(rec.reg[1].body);
+ check(rec.reg.length === 2 && ex1.partException === true && ex1.operationId !== JSON.parse(rec.reg[0].body).operationId && assignedTo(E3, 'pt-cccc') === 2 && auditN('SongPartRegisteredByProxy') === ex0 + 2, '兼務の例外：チェックして送ると、新しい操作番号で2枠とも登録される');
+ lap('兼務の例外');
 
  // ---- 6 対象者の切替・本人の枠・回答の更新 ----
  const rr = await apiPost('/api/ui/events/' + E + '/proxy/registrations', { operationId: crypto.randomUUID(), subjectId: 'pt-bbbb', phaseId: detail.phaseId, reason: '合成の事前登録', slotIds: [sA] });

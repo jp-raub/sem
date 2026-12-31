@@ -80,6 +80,56 @@ window.SemEventView=(()=>{
   ckMount(v,options,editingOverview,cks);pgMount(v,options,editingOverview,cks);nxMount(v,options,editingOverview,cks);bkMount(v,options,editingOverview,cks);auMount(v,options);mnMount(v,options);pxMount(v,options,editingOverview,cks);pmMount(v,options,editingOverview,cks);tabsWatch(app);enRefocus(app,snap);enAnnounce(options,snap);ciMount(v,options,editingOverview);nrMount(v,options,editingOverview);
 
  }
+ // ---- 兼務の例外の申請（F06・QRQ19）。同じ曲で通常の組み合わせを超えるパート1つを、本人が理由を書いて申請し、管理者が承認する。POST/GET /api/ui/events/{id}/part-exception-requests へ接続する。
+ // 申請のボタンは、サーバーが兼務の制限で断ったあと、パートを1つだけ選んでいるときに出す（画面では兼務を判定しない）。名前・理由・曲名は textContent だけで表示し、端末ストレージへは保存しない。
+ const xr={eventId:null,list:null,loading:false,busy:false,modal:null};
+ function xrReset(){xr.eventId=null;xr.list=null;xr.busy=false;xr.modal=null;document.querySelector('#part-exception-dialog')?.remove();}
+ const xrOffer=v=>!!en&&!en.editing&&!en.flow&&en.open&&en.xrSlot!==null&&en.xrSlot!==undefined&&en.selected.size===1&&en.selected.has(en.xrSlot)&&typeof v.phaseId==='string';
+ function xrBlock(v){if(!en||en.editing)return '';
+  return (xrOffer(v)?`<p class="notice tiny">通常の組み合わせを超えて兼ねたいときは、理由を書いて申請できます。</p><button type="button" id="part-exception-open"${en.busy?' disabled':''}>理由を書いて兼務を申請</button>`:'')+(v.canManage===true||v.selfState==='performer'?'<div id="part-exception-requests" aria-live="polite"></div>':'');}
+ function xrBind(root,v,options){const b=root.querySelector('#part-exception-open');if(b)b.onclick=()=>xrOpen(v,options);xrRender(v,options);xrLoad(v,options);}
+ function xrLoad(v,options){if(!en||xr.loading||xr.eventId===v.id||!options.app.querySelector('#part-exception-requests'))return;xr.loading=true;
+  fetch('/api/ui/events/'+encodeURIComponent(v.id)+'/part-exception-requests',{cache:'no-store',credentials:'same-origin'}).then(async r=>r.status===200?r.json():null).catch(()=>null).then(b=>{xr.loading=false;if(!en)return;
+   const ok=b&&Array.isArray(b.requests)&&b.requests.length<=500&&b.requests.every(x=>x&&typeof x.id==='string'&&typeof x.slotId==='string'&&typeof x.mine==='boolean');
+   xr.eventId=v.id;xr.list=ok?b.requests:null;xrRender(v,options);});}
+ function xrRender(v,options){const box=options.app.querySelector('#part-exception-requests');if(!box||xr.eventId!==v.id)return;
+  const make=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
+  if(!xr.list){box.replaceChildren(make('p','兼務の例外の申請を読み込めませんでした。画面を更新してください。','tiny error'));return;}
+  if(!xr.list.length&&v.canManage!==true){box.replaceChildren();return;}
+  box.replaceChildren(make('h4','兼務の例外の申請'));if(!xr.list.length){box.append(make('p','確認待ちの申請はありません。','tiny muted'));return;}
+  const table=make('table'),head=make('thead'),hr=make('tr'),body=make('tbody');table.className='self-release-requests-table';
+  for(const t of v.canManage===true?['申請者','追加するパート','理由','判断']:['追加するパート','状態']){const h=make('th',t);h.scope='col';hr.append(h);}head.append(hr);
+  for(const x of xr.list){const tr=make('tr'),act=make('td'),part=(x.songTitle||'')+' / '+(x.partName||'');tr.dataset.partException=x.id;
+   const button=(t,cls,kind,approve)=>{const b=make('button',t,cls);b.type='button';b.disabled=xr.busy;b.setAttribute('aria-label',part+'：'+t);b.onclick=()=>xrAct(v,options,x.id,kind,approve);return b;};
+   if(v.canManage===true){const why=make('td','理由：'+(x.reason||''),'tiny');why.style.whiteSpace='pre-wrap';tr.append(make('td',(x.displayName||'（名前なし）')+' さん'),make('td',part),why);}else tr.append(make('td',part));
+   if(x.mine)act.append(make('span',v.canManage===true?'自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。':'申請中（承認待ち）','tiny muted'),' ',button('申請を取り下げ','compact','cancel',null));
+   else act.append(button('承認して登録','compact primary','decision',true),' ',button('却下','compact','decision',false));
+   tr.append(act);body.append(tr);}
+  table.append(head,body);box.append(table);}
+ async function xrAct(v,options,id,kind,approve){if(xr.busy)return;xr.busy=true;xrRender(v,options);
+  let r;try{r=await overviewSend(v.id,JSON.stringify(kind==='cancel'?{}:{approve}),'part-exception-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}
+  xr.busy=false;xr.eventId=null;
+  if(r.status===401){options.unauthorized?.();return;}
+  if(r.status===200&&r.body&&r.body.id===id)toast(kind==='cancel'?'兼務の申請を取り下げました':approve?'承認しました（パートを登録しました）':'却下しました');
+  else toast(r.status>=400&&r.status<500&&typeof r.body?.error==='string'?r.body.error:'処理できたかどうかを確認できませんでした。画面を更新して確認してください');
+  options.overviewSaved?.();}
+ function xrOpen(v,options){if(!xrOffer(v)||xr.modal)return;const slot=en.xrSlot,label=enLabel(v,slot),d=document.createElement('dialog');d.id='part-exception-dialog';d.setAttribute('aria-labelledby','part-exception-title');
+  d.innerHTML='<form method="dialog"><div class="dialog-heading"><h2 id="part-exception-title">兼務の申請</h2></div><p id="part-exception-target"></p><p class="tiny muted">申請しただけでは登録されず、パートも確保されません。先にほかの人が登録したときは承認されません。結果は受信箱へ届きます。</p><label>兼ねたい理由（3〜500字・必須）<textarea id="part-exception-reason" rows="4" maxlength="500" aria-required="true"></textarea></label><p class="error" id="part-exception-error" role="alert"></p><div class="dialog-footer"><button type="button" id="part-exception-cancel">キャンセル</button><button type="submit" class="primary" id="part-exception-submit">申請する</button></div></form>';
+  d.querySelector('#part-exception-target').textContent='「'+label+'」を追加で兼ねることを申請します。';
+  const m=xr.modal={actor:draftActor,op:null,sig:null,busy:false},ta=d.querySelector('#part-exception-reason'),err=d.querySelector('#part-exception-error'),go=d.querySelector('#part-exception-submit'),no=d.querySelector('#part-exception-cancel');
+  const busy=on=>{m.busy=on;go.disabled=no.disabled=on;ta.readOnly=on;};
+  d.addEventListener('cancel',e=>{if(m.busy)e.preventDefault();});d.addEventListener('close',()=>{d.remove();if(xr.modal===m)xr.modal=null;options.app.querySelector('#part-exception-open')?.focus();});no.onclick=()=>d.close();
+  d.querySelector('form').onsubmit=async e=>{e.preventDefault();if(m.busy)return;err.textContent='';
+   const reason=ta.value.trim();if(reason.length<3||reason.length>500){err.textContent='理由は3〜500字で入力してください。申請は送っていません。';ta.focus();return;}
+   if(m.sig!==reason){m.op=createUuid();m.sig=reason;} // 結果不明のあと同じ内容で押すと、同じ操作として確認する
+   busy(true);let r;try{r=await overviewSend(v.id,JSON.stringify({operationId:m.op,phaseId:v.phaseId,slotId:slot,reason}),'part-exception-requests',{});}catch{r={status:0};}
+   if(xr.modal!==m||m.actor!==draftActor)return;busy(false);
+   if(r.status===401){d.close();options.unauthorized?.();return;}
+   if(r.status===200&&r.body&&typeof r.body.id==='string'&&r.body.status==='Pending'){xr.eventId=null;if(en){en.selected.clear();en.error=null;en.xrSlot=null;en.result=[{ok:true,text:label+'：兼務を申請しました（管理者の承認待ちです）'}];}d.close();toast('兼務を申請しました');options.overviewSaved?.();return;}
+   if(r.status>=400&&r.status<500){m.sig=null;err.textContent=(typeof r.body?.error==='string'?r.body.error:'申請できませんでした。')+'申請は送られていません。';return;}
+   err.textContent='申請が届いたかどうかを確認できません。もう一度「申請する」を押すと、同じ申請として確認します（二重には申請しません）。';};
+  document.body.append(d);d.showModal();ta.focus();}
+
  // ---- 仮申し込みのロック（5分）。POST /api/ui/events/{id}/entry-locks（取得）・entry-lock-release（手放し）へ接続する。 ----
  // 「パート参加を申し込み」で選んだ枠を、サーバーが5分だけ本人のために押さえる（他の人には「他ユーザーが手続き中」）。残り時間はサーバーの期限と時刻の差から数え、
  // 端末の時計のずれや画面の開き直しの影響を受けない（詳細の再取得のたびにサーバーの値で数え直す）。1秒ごとの更新はこの1本のタイマーだけで、モーダルが開いている間だけ動く。
@@ -209,7 +259,7 @@ window.SemEventView=(()=>{
   const chips=[...s.selected].map(id=>`<div class="chip">${esc(enLabel(v,id))}<button type="button" data-remove="${esc(id)}" aria-label="選択解除"${s.busy||pmOn()?' disabled':''}>×</button></div>`).join('')||'<p class="muted tiny">空き枠を選択するとここに候補が表示されます。</p>';
   const result=s.result?`<div class="result" role="status" tabindex="-1"><strong>処理結果</strong><ul>${s.result.map(x=>`<li class="${x.ok?'':'error'}">${esc(x.text)}</li>`).join('')}</ul></div>`:'';
   const reasons=[gp,gs].filter(g=>g.reason&&!g.waitlist&&!g.hide).map(g=>g.reason);
-  return `${pmOn()?'<p class="tiny error" id="proxy-own-note" role="status">代理で操作中は自分の登録はできません（代理モードを終了すると戻ります）。</p>':''}<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&!gs.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}<div class="entry-actions"><button id="apply-parts" class="primary" type="button"${gp.disabled?' disabled':''}>パート参加を申し込み</button>${gs.hide?'':`<button id="apply-spectator" type="button"${gs.disabled?' disabled':''}>観覧のみ参加を申し込み</button>`}${ga.hide?'':`<button id="apply-answers" type="button"${ga.disabled?' disabled':''}>設問回答を更新</button>`}</div>${reasons.map(t=>`<p class="tiny muted entry-reason">${esc(t)}</p>`).join('')}${!s.flow&&s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${wlBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}${wlAdminBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者はタイムテーブルの「代理で操作」から行えます）。${v.selfReleaseAllowed===true?'自分の登録の取り消しは、受付中に「自分の登録」欄から理由を書いて申請できます（担当管理者の承認で取り消されます）':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
+  return `${pmOn()?'<p class="tiny error" id="proxy-own-note" role="status">代理で操作中は自分の登録はできません（代理モードを終了すると戻ります）。</p>':''}<div id="selection-list">${chips}</div>${s.note?`<p class="tiny muted" id="entry-note" role="status">${esc(s.note)}</p>`:''}${s.form&&!s.open&&!gs.disabled?'<p class="tiny muted" id="spectator-note" role="status">演奏パートの登録は受け付けていませんが、観覧のみの申込みはできます。</p>':''}${s.open&&enOver(v)?`<p class="tiny error" id="entry-warning" role="status">選択した曲数が登録できる上限（${v.maxPicks}曲）を超えています。選択を減らしてください。</p>`:''}<div class="entry-actions"><button id="apply-parts" class="primary" type="button"${gp.disabled?' disabled':''}>パート参加を申し込み</button>${gs.hide?'':`<button id="apply-spectator" type="button"${gs.disabled?' disabled':''}>観覧のみ参加を申し込み</button>`}${ga.hide?'':`<button id="apply-answers" type="button"${ga.disabled?' disabled':''}>設問回答を更新</button>`}</div>${reasons.map(t=>`<p class="tiny muted entry-reason">${esc(t)}</p>`).join('')}${!s.flow&&s.error?`<p class="error" id="entry-error" role="alert">${esc(s.error)}</p>`:''}${result}${srBlock(v,esc)}${wlBlock(v,esc)}${rlPanel(v,esc)}${ssBlock(v,esc)}${xrBlock(v)}${wlAdminBlock(v,esc)}<p class="tiny muted" id="entry-scope">管理者による代理登録は接続済みです（管理者はタイムテーブルの「代理で操作」から行えます）。${v.selfReleaseAllowed===true?'自分の登録の取り消しは、受付中に「自分の登録」欄から理由を書いて申請できます（担当管理者の承認で取り消されます）':'登録後のキャンセルは運営へご相談ください'}（管理者は編集モードで理由つきの解除ができます）。</p>`;}
  function enPaint(v,options){const root=options.app.querySelector('#entry-panel');if(!root||!en)return;root.innerHTML=enPanel(v,options.esc);enBind(root,v,options);enModalPaint(v,options);
   for(const b of options.app.querySelectorAll('.cell.empty[data-slot]')){const on=en.selected.has(b.dataset.slot);b.classList.toggle('selected',on);b.setAttribute('aria-pressed',String(on));b.disabled=!(en.open&&!en.busy);}pmCells();}
  function enBind(root,v,options){const s=en;if(!s)return;
@@ -217,7 +267,7 @@ window.SemEventView=(()=>{
   for(const [id,flow] of [['#apply-parts','parts'],['#apply-spectator','spectator'],['#apply-answers','answers']]){const b=root.querySelector(id);if(b)b.onclick=()=>{if(s.busy||enGate(v,flow).disabled)return;if(flow==='parts'){lkAcquire(v,options);return;}s.flow=flow;s.error=null;s.result=null;enPaint(v,options);};}
   for(const b of root.querySelectorAll('[data-self-release]'))b.onclick=()=>srOpen(options,v,b.dataset.selfRelease==='slot'?{kind:'slot',id:b.dataset.selfSlot,label:enLabel(v,b.dataset.selfSlot)}:{kind:'spectator',id:'',label:'観覧のみの申込み'});
   wlBind(root,v,options);
-  rlBind(root);srRender(options,v);srLoad(options,v);}
+  rlBind(root);srRender(options,v);srLoad(options,v);xrBind(root,v,options);}
  function enBindCells(v,options){rlBindCells(v,options);for(const b of options.app.querySelectorAll('.cell.empty[data-slot]'))b.onclick=()=>{if(!en||!en.open||en.busy)return;const id=b.dataset.slot;if(en.selected.has(id))en.selected.delete(id);else{en.selected.add(id);en.labels.set(id,enLabel(v,id));}en.result=null;en.error=null;en.note=null;enPaint(v,options);};}
  const enWords={registered:'登録完了',taken:'競合のため除外（他の人が先に登録しました）',already:'すでに登録済みです',unavailable:'この枠は登録できません',locked:'他のユーザーが手続き中のため除外'};
  function enFail(v,options,status,body,mode){const s=en,sp=mode==='spectator',am=mode==='answers',cm=mode==='comment',nothing=cm?'何も投稿していません。':am?'何も更新していません。':sp?'何も申し込んでいません。':'何も登録していません。',t=id=>{const r=v.timetable.rows.find(x=>x.songId===id);return r?r.title:'';},code=body&&typeof body.code==='string'?body.code:'';
@@ -230,7 +280,7 @@ window.SemEventView=(()=>{
   if(sp&&status===409&&code==='waitlistClosed'){s.error='参加人数の上限に達しており、キャンセル待ちの受付期限も過ぎているため申し込めません。画面を更新しました。';options.overviewSaved?.();return;}
   if(status===409&&code==='lockExpired'){s.error='パートの確保の期限（5分）が過ぎました。何も登録していません。もう一度パートを選んで申し込んでください。';if(s.lock)s.lock.expired=true;lkStop();options.overviewSaved?.();return;}
   if(status===409&&code==='pickLimit'){s.error=`登録できる曲数の上限を超えるため、どの枠も登録していません（上限${body.maxPicks}曲・登録済み${body.currentSongs}曲・今回の新しい曲${body.requestedSongs}曲）。選択を減らしてください。`;return;}
-  if(status===409&&code==='compatibility'){const names=Array.isArray(body.songIds)?body.songIds.map(t).filter(Boolean).join('、'):'';s.error='同じ曲の兼務は「楽器1つ＋VoまたはCho」までです。どの枠も登録していません。'+(names?'該当曲：'+names:'');return;}
+  if(status===409&&code==='compatibility'){const names=Array.isArray(body.songIds)?body.songIds.map(t).filter(Boolean).join('、'):'';s.xrSlot=s.selected.size===1?[...s.selected][0]:null;s.error='同じ曲の兼務は「楽器1つ＋VoまたはCho」までです。どの枠も登録していません。'+(names?'該当曲：'+names:'')+(s.xrSlot===null?'　これを超えて兼ねたいときは、通常の組み合わせで先に登録してから、追加するパートを1つだけ選ぶと、理由を書いて申請できます。':'');return;}
   if(status===409&&code==='capacity'){s.error=sp?'イベントの参加人数上限に達しているため、観覧を申し込めません。画面を更新しました。':'イベントの参加人数上限に達しているため、登録できません。';if(sp)options.overviewSaved?.();return;}
   if(status===409&&code==='phaseClosed'){s.error=am?'現在は設問回答を更新できません。画面を更新しました。':sp?'現在は観覧の申込みを受け付けていません。画面を更新しました。':'現在は参加登録を受け付けていません。画面を更新しました。';options.overviewSaved?.();return;}
   if(status===409&&code==='commentClosed'){s.error='コメントの受付期限を過ぎています。コメント欄を空にして、もう一度'+(am?'更新してください。':sp?'申し込んでください。':'登録してください。')+nothing;return;}
@@ -279,7 +329,7 @@ window.SemEventView=(()=>{
  let draftActor=null,commentEditor=null,commentTip=null;
  const commentDrafts=new Map(),commentOps=new Map();
  const commentHelp=()=>fetch('/field-help.ja.json',{cache:'no-store',credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
- function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();auReset();mnReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();srReset();draftActor=actor;hideCommentTip();}
+ function commentActor(actor){if(actor===draftActor)return;enReset();rqReset();ckReset();pgReset();nxReset();commentEditor=null;bkReset();pxReset();auReset();mnReset();commentDrafts.clear();commentOps.clear();commentDeleteOps.clear();cdReset();srReset();xrReset();draftActor=actor;hideCommentTip();}
  function hideCommentTip(){document.querySelector('#comment-help')?.removeAttribute('aria-describedby');commentTip?.remove();commentTip=null;}
  function closeComment(){hideCommentTip();const editor=commentEditor;commentEditor=null;if(editor&&editor.actor===draftActor){if(editor.discard){commentDrafts.delete(editor.id);commentOps.delete(editor.id);}else commentDrafts.set(editor.id,editor.field.value);}const d=document.querySelector('#dialog');if(d?.dataset.commentEditor==='true'){document.querySelector('#modal-submit').disabled=false;document.querySelector('#cancel').disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');document.querySelector('#cancel').onclick=null;document.querySelector('#comment-only')?.focus();}}
  function commentContent(){return '<p class="tiny muted">選択中のパートや設問回答は登録しません。</p><label data-field-extra="" data-explicit-required="false"><span class="compact-caption">コメント<span class="field-status required">必須</span></span><span class="field-help" data-help-key="event.comment"><button type="button" id="comment-help" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><textarea name="Comment" required minlength="3" maxlength="2000" placeholder="よろしくお願いします！"></textarea></label><p class="tiny muted" role="status">「コメントを投稿」で投稿します（3文字以上）。未送信の入力はこのページのメモリ内だけです。×・Escapeでは保持し、キャンセルで破棄します。再読み込み・画面を閉じる・ログアウトでは失われます。</p>';}
@@ -433,12 +483,14 @@ window.SemEventView=(()=>{
   for(const x of rows){const tr=document.createElement('tr'),c1=document.createElement('td'),c2=document.createElement('td'),c3=document.createElement('td'),c4=document.createElement('td');
    c1.textContent=(x.displayName||'（名前なし）')+' さん';c2.textContent=(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';c3.className='tiny';c3.style.whiteSpace='pre-wrap';c3.textContent='理由：'+x.reason;
    const ok=document.createElement('button'),ng=document.createElement('button');ok.type=ng.type='button';ok.className='compact primary';ng.className='compact';ok.textContent='承認して取り消す';ng.textContent='却下';
-   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
+   ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);
+    if(x.mine===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='blocked';n.textContent='自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';c4.append(n);}else c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
   tbl.append(tb);box.append(tbl);}
  async function srAct(options,v,id,kind,approve){if(srState.busy)return;srState.busy=true;
   let r;try{r=await overviewSend(v.id,kind==='cancel'?'{}':JSON.stringify({approve}),'my-release-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}
   srState.busy=false;srState.eventId=null;
   if(r.status===200){toast(kind==='cancel'?'取り消しの申請を取り下げました':approve?'承認しました（登録を取り消しました）':'却下しました');options.overviewSaved?.();return;}
+  if(r.status===409&&r.body&&r.body.code==='selfDecision'){toast('自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください');options.overviewSaved?.();return;}
   if(r.status===409){toast('この申請は既に判断または取り下げられています。画面を更新します');options.overviewSaved?.();return;}
   toast(r.status===401?'ログインし直してください':r.status===429?'操作が多すぎます。しばらく待ってからもう一度お試しください':'操作できませんでした。時間をおいて再度お試しください');}
 
@@ -3073,7 +3125,7 @@ window.SemEventView=(()=>{
  function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
   const s=c.subject;c.options.notice('パートを代理登録','');
-  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
+  pxModal={ctx:c,kind:'register',verb:'登録',subjectId:s.userId,name:s.displayName,phaseId:s.phaseId,own:new Set(s.slots.map(x=>x.songId)),remaining:s.maxPicks-s.ownPhaseSongs,free:pxFreeSlots(c),picked:new Set(preset||[]),exception:false,askException:false,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='register';pxModFill(pxModal);}
  function pxRelOpen(slotId){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy)return;
@@ -3081,7 +3133,7 @@ window.SemEventView=(()=>{
   pxModal={ctx:c,kind:'release',verb:'削除',subjectId:s.userId,name:s.displayName,slot:x,label:(c.songs.get(x.songId)||'（曲名を確認できません）')+' / '+x.partName,reason:'',op:null,sig:null,ctl:new AbortController(),busy:false,unknown:false,locked:false,stale:false,result:null,error:'',refresh:false,dead:false,deselect:false};
   d.dataset.proxyEdit='release';pxModFill(pxModal);}
  // 再描画の前に入力欄の値をモーダルの状態へ戻す（選択・理由を失わない）。
- function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
+ function pxModKeep(m){const t=document.querySelector('#proxy-reason');if(t)m.reason=t.value;const l=document.querySelector('#proxy-pick-list');const x=document.querySelector('#proxy-part-exception');if(x)m.exception=x.checked;if(l&&m.kind==='register')m.picked=new Set([...l.querySelectorAll('input[type=checkbox]:checked')].map(i=>i.value));}
  // 今回の選択で増える曲数が残りを超えるときの案内（送信は止めない＝サーバーが最終判断）。
  function pxModLimit(m){const n=document.querySelector('#proxy-reg-limit');if(!n||m.kind!=='register')return;const songs=new Set();for(const x of m.free)if(m.picked.has(x.slotId)&&!m.own.has(x.songId))songs.add(x.songId);
   const left=Math.max(0,m.remaining);n.textContent='このフェーズで選べる曲数は残り'+left+'曲です。'+(songs.size>left?'今回の選択は新しい曲が'+songs.size+'曲あり、上限を超えます（送信すると、超える場合は全件登録されません）。':'');n.className=songs.size>left?'tiny error':'tiny muted';}
@@ -3110,7 +3162,9 @@ window.SemEventView=(()=>{
      for(const g of bySong.values()){const row=el('div',{class:'proxy-pick-song'});row.append(el('strong',{},g.title));
       for(const x of g.parts){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',value:x.slotId,name:'ProxySlot'});cb.checked=m.picked.has(x.slotId);if(m.busy||m.locked)cb.disabled=true;cb.onchange=()=>{if(pxModal!==m)return;pxModKeep(m);pxModLimit(m);};l.append(cb,x.partName);row.append(l);}
       box.append(row);}
-     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));focus=m.unknown?null:'#proxy-pick-list input';}
+     nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
+     // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
+     if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
    }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の登録を削除します。本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
@@ -3142,9 +3196,9 @@ window.SemEventView=(()=>{
   const c=m.ctx;if(px!==c||pxModal!==m)return;
   const ans=m.kind==='answers',sent=ans?pxAnsDiff(m.qs,m.ans.drafts):[],slotIds=ans?[]:m.kind==='register'?m.free.filter(x=>m.picked.has(x.slotId)).map(x=>x.slotId):[m.slot.slotId];
   // 内容（対象者・フェーズ・理由・枠／設問ごとの値と expectedAt）が同じなら同じ操作番号。内容を変えたら新しい操作番号（結果不明のときは入力欄を固定するので、再送は常に同じ内容）。
-  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
+  const sig=JSON.stringify([m.subjectId,m.phaseId||'',reason,ans?sent.map(x=>[x.q.id,x.after,x.q.updatedAt]):slotIds,!!m.exception]);if(!m.op||m.sig!==sig){m.op=createUuid();m.sig=sig;}
   const op=m.op,verb=m.verb;m.error='';m.busy=true;m.sentCount=sent.length;pxModFill(m);
-  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
+  const payload=ans?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,answers:Object.fromEntries(sent.map(x=>[x.q.id,{value:x.after,expectedAt:x.q.updatedAt}]))}:m.kind==='register'?{operationId:op,subjectId:m.subjectId,phaseId:m.phaseId,reason,slotIds,...(m.exception?{partException:true}:{})}:{operationId:op,batches:[{reason,slots:{[slotIds[0]]:m.subjectId},spectators:[]}]};
   const r=await pxPost(c,ans?'/proxy/answers':m.kind==='register'?'/proxy/registrations':'/releases',payload,m.ctl.signal);
   if(px!==c||pxModal!==m)return;
   m.busy=false;const b=r.body,st=r.status,code=b&&typeof b.code==='string'?b.code:'';
@@ -3161,7 +3215,7 @@ window.SemEventView=(()=>{
   if(st===409&&code==='phaseClosed'){stop('現在は代理登録を受け付けていません。',{stale:true,refresh:true});return;}
   if(st===409&&code==='assignmentChanged'){stop('登録の状況が変わっています。最新の状況を読み込み直します。',{stale:true,refresh:true});return;}
   if(st===409&&code==='pickLimit'){const k=['maxPicks','currentSongs','requestedSongs'].every(x=>pxIntOk(b[x]));stop('このフェーズで選べる曲数を超えます。'+(k?'（上限'+b.maxPicks+'曲・登録済み'+b.currentSongs+'曲・今回'+b.requestedSongs+'曲）':''));return;}
-  if(st===409&&code==='compatibility'){stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。');return;}
+  if(st===409&&code==='compatibility'){m.askException=true;stop('同じ曲で選べるのは、1つのパート、または声1つと楽器1つまでです。それでも兼ねる場合は「兼務の例外として登録する」にチェックを入れてください。');return;}
   if(st===409&&code==='capacity'){stop('参加人数の上限に達しているため登録できません。');return;}
   if(st===409&&code==='answerChanged'&&ans){pxAnsConflict(m,b);return;}
   if(st===409&&code==='notParticipant'&&ans){stop(PX_ANS.notParticipant,{stale:true,refresh:true});return;}

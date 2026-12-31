@@ -458,3 +458,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 公開の見え方：集計の公開（`Public`）＝回答数と回答者の公開。本文の公開（`PublicText`）＝自由記述の回答本文の公開（自由記述の設問だけ）。本文だけ公開のときは、回答者の名前も本文ごとの件数も出さず、本文を1件ずつ出す。
 - 区分は前例どおり manual（CHECKの変更を含むため）。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventAdmin.Checks`（設問の保存・プリセット）、`tests/Sem.PublicAnswer.Checks`（公開の回答の投影）。
+
+### 兼務の例外の申請（migration `AddCombinedPartRequests`）
+
+有効migrationは**86件**（直前は `RelaxEventQuestionPublicText`）。**表 `PartExceptionRequests` の追加**と、判断の記録 `ApprovalRecords` の `Kind` のCHECKへ `PartException` を足すことだけ（列・行・索引は変えない。SQLiteのため `ApprovalRecords` は作り直しになる）。決定はQRQ19＝B（要件F06）。
+
+- 同じ曲で通常の組み合わせを超えるパート1つを、本人が理由を書いて申請し、管理者が承認したときに登録する。形は `SelfReleaseRequests` と同じ（確認待ちは本人×イベント×枠で1件まで、理由は判断・取り下げで消去）。
+- 主キー `Id`（`per-`＋32桁）。`EventId`・`UserId` はFK・Restrict。`SlotId` はFKなし（曲・枠が後で消えても申請の記録は残す）。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。アカウント削除では本人の行を消す（`AccountErasure`）。認証表は変えない。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。`ApprovalRecords` の行の保持を含む）、`scripts/storage-source-checks.py`。
