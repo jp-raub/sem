@@ -4,13 +4,15 @@
 // mockの模擬段階送り・デモ用の期限切れ表示ボタン・既定名・localStorage／sessionStorageは使わない。
 // メールのトークン・assertion／attestation（credential）はこのクロージャのメモリだけで扱い、DOM・URL・console・保存領域へ残さない。
 (()=>{
- const TOKEN=/^[A-Za-z0-9_-]{1,128}$/,REF=/^[A-Za-z0-9_-]{1,128}$/,LINK=/^#\/account\/passkeys\?addition=(.*)$/,EMAIL_LINK=/^#\/account\/email\?change=(.*)$/,PLAIN=/^#\/account\/(?:manage|passkeys|email)$/;
+ const TOKEN=/^[A-Za-z0-9_-]{1,128}$/,REF=/^[A-Za-z0-9_-]{1,128}$/,LINK=/^#\/account\/passkeys\?addition=(.*)$/,DEL_LINK=/^#\/account\/passkeys\?deletion=(.*)$/,EMAIL_LINK=/^#\/account\/email\?change=(.*)$/,PLAIN=/^#\/account\/(?:manage|passkeys|email)$/;
  const FAIL='通信できませんでした。接続を確認して、もう一度お試しください。',THROTTLED='操作が多すぎます。しばらく待ってからお試しください。';
  const UNSUPPORTED='この環境ではパスキーを使えません。対応するブラウザー・端末（HTTPS）で開き直してください。';
  const CANCELLED='本人確認を中断しました。端末の確認を完了してから、もう一度お試しください。';
  const MAIL_OFF='メール送信が未設定のため、パスキーを追加できません。管理者へ連絡してください。';
  const INVALID='この追加手続きは無効、期限切れ、使用済み、または追加を始めたログインとは別のログインで開かれています。パスキーの追加を最初からやり直してください。';
  const NAME_BAD=/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u;
+ const MAIL_OFF_DELETE='メール送信が未設定のため、パスキーを削除できません。管理者へ連絡してください。';
+ const DELETE_MAIL_SENT='確認メールの送信を依頼しました（到達はこの画面では確認できません）。届いたメールのリンクを開き、表示される「メールの確認を完了する」を押してから、ここへ戻って「確認した、続けて本人確認」を押してください。';
  const MAIL_OFF_EMAIL='メール送信が未設定のため、メールアドレスを変更できません。管理者へ連絡してください。';
  const BAD_ADDRESS='このメールアドレスには変更できません。形式と、現在のアドレスと異なることを確認してください。';
  const EMAIL_INVALID='このメール変更の手続きは無効、期限切れ、使用済み、または変更を始めたログインとは別のログインで開かれています（理由はここでは区別できません）。メールアドレスの変更を最初からやり直してください。';
@@ -40,7 +42,7 @@
  const cur=()=>flow||emailFlow;
 
  // ---- ルート。メールのリンク（?addition=）は passkeys 画面として扱い、トークンは accept で取り込んでURLから消す ----
- function route(hash){if(PLAIN.test(hash))return hash;if(EMAIL_LINK.test(hash))return '#/account/email';return LINK.test(hash)?'#/account/passkeys':null;}
+ function route(hash){if(PLAIN.test(hash))return hash;if(EMAIL_LINK.test(hash))return '#/account/email';return LINK.test(hash)||DEL_LINK.test(hash)?'#/account/passkeys':null;}
  function accept(hash,actorId){
   const em=EMAIL_LINK.exec(hash);
   if(em){
@@ -50,6 +52,16 @@
    const t=TOKEN.test(em[1])?em[1]:null;
    emailFlow=newEmailFlow(t?'confirm':'invalid');emailFlow.token=t;
    if(!t)emailFlow.status={kind:'error',text:'確認リンクが正しくありません。メールのリンクを開き直すか、メールアドレスの変更を最初からやり直してください。'};
+   return;
+  }
+  const dm=DEL_LINK.exec(hash);
+  if(dm){
+   // パスキー削除の確認リンク：受け取ったらすぐURLから消し、ここでは消費しない（ボタン操作でだけ delete-confirm を呼ぶ）。
+   try{history.replaceState(history.state,'',location.pathname+location.search+'#/account/passkeys');}catch{/* 消せない環境でもトークンは表示しない */}
+   reset();actor=actorId;routeKey='#/account/passkeys';
+   const t=TOKEN.test(dm[1])?dm[1]:null;
+   flow=newFlow(t?'dconfirm':'dinvalid');flow.token=t;
+   if(!t)flow.status={kind:'error',text:'確認リンクが正しくありません。メールのリンクを開き直すか、パスキーの削除を最初からやり直してください。'};
    return;
   }
   const m=LINK.exec(hash);if(!m)return;
@@ -72,6 +84,34 @@
  async function readJson(response,limit=65536){const text=await response.text();if(text.length>limit)throw Error('size');return JSON.parse(text);}
 
  // ---- 追加フローの表示 ----
+ const DEL_INVALID='この削除手続きは無効、期限切れ、使用済み、または削除を始めたログインとは別のログインで開かれています。パスキーの削除を最初からやり直してください。';
+ // パスキー削除のメール確認リンクから開いたページ。ボタンを押すまで確認しない（リンクの先読みで消費させない）。
+ function deletionPage(v,{esc}){
+  const f=flow;let text,action='';
+  if(f.stage==='dconfirm'){
+   text='パスキー削除の確認リンクから開きました。下のボタンを押すと、保存済みのメールアドレスの確認を完了します。ボタンを押すまで確認は行いません。';
+   action=`<button id="flow-dconfirm" class="primary" data-flow-action ${f.busy?'disabled':''}>メールの確認を完了する</button>`;
+  }else if(f.stage==='ddone'){
+   text='メールの確認が完了しました。パスキーの削除を始めた画面（別のタブなど）へ戻り、「確認した、続けて本人確認」を押してください。この画面ではまだ削除されていません。';
+   action='<a id="flow-dback" href="#/account">アカウントへ戻る</a>';
+  }else{
+   text='この削除手続きは続けられません。';
+   action='<a id="flow-dback" href="#/account">アカウントへ戻る</a>';
+  }
+  const s=f.status;
+  return `<div class="preview-page"><div class="breadcrumb"><a href="#/">イベント一覧</a> / パスキー削除の確認</div><section class="panel"><h1>パスキー削除の確認</h1><p id="flow-text">${text}</p><p id="account-flow-status" class="${s&&s.kind==='error'?'error':'tiny muted'}" role="${s&&s.kind==='error'?'alert':'status'}" data-state="${s?s.kind:''}" ${s?'':'hidden'}>${s?esc(s.text):''}</p><div class="actions">${action}</div></section></div>`;
+ }
+ const confirmDelete=ctx=>guarded(ctx,async(f,g,c)=>{
+  if(!f.token){f.stage='dinvalid';status('error',DEL_INVALID);paint(ctx);return;}
+  status('info','確認しています。');
+  const r=await post('delete-confirm',{token:f.token},c.signal);if(g!==gen)return;
+  if(!r.ok){
+   if(r.status===401){ctx.expired();return;}
+   if(r.status===429){status('error',THROTTLED);return;}
+   f.token=null;f.stage='dinvalid';f.status={kind:'error',text:DEL_INVALID};paint(ctx);return;
+  }
+  f.token=null;f.stage='ddone';f.busy=false;f.status=null;paint(ctx);
+ });
  const labels=['既存パスキー再認証','保存済みメール再確認','追加パスキー登録'];
  function additionPage(v,{esc,dateText,displayName}){
   const f=flow,step=f.stage==='start'?0:f.stage==='create'?2:1,off=!supported()||f.busy;
@@ -272,6 +312,7 @@
  // ---- 一覧・メール変更入口 ----
  function content(v,{esc,dateText,displayName},routeHash){
   if(actor!==v.actorId||routeKey!==routeHash){reset();actor=v.actorId;routeKey=routeHash;}
+  if(flow&&flow.stage[0]==='d')return deletionPage(v,{esc,dateText,displayName});
   if(flow)return additionPage(v,{esc,dateText,displayName});
   if(emailFlow&&routeHash==='#/account/email')return emailPage(v,{esc,dateText,displayName});
   const mine=routeHash==='#/account',hub=routeHash==='#/account/manage'||mine,email=routeHash==='#/account/email',title=email?'メールアドレス変更':hub?'アカウント管理':'パスキー管理';
@@ -300,6 +341,7 @@
    if(q('email-restart'))q('email-restart').onclick=()=>{emailFlow=null;ctx.repaint(v);document.getElementById('new-email')?.focus({preventScroll:true});};
    if(emailFlow.focus){document.getElementById(emailFlow.focus)?.focus({preventScroll:true});emailFlow.focus=null;}
   }
+  if(flow?.stage[0]==='d'){const dc=document.querySelector('#flow-dconfirm');if(dc)dc.onclick=()=>confirmDelete(c);return;}
   if(!flow)return;
   const name=document.querySelector('#passkey-name');if(name)name.oninput=()=>{flow.name=name.value;};
   const next=document.querySelector('#flow-next');if(next)next.onclick=()=>flow.stage==='create'?create(c):begin(c);
@@ -313,9 +355,9 @@
  function confirmation(kind,v,value,esc){
   if(kind==='delete'){
    if(v.passkeys.length<=1||JSON.stringify(v.passkeys)!==value.fingerprint||!Number.isInteger(value.index)||!v.passkeys[value.index])throw Error('changed');
-   const key=v.passkeys[value.index];pendingDelete={ref:key.ref,name:key.name,busy:false,controller:null,done:false};
+   const key=v.passkeys[value.index];pendingDelete={ref:key.ref,name:key.name,busy:false,controller:null,done:false,begun:null};
    const warn=supported()?'':'<p class="error" role="alert">'+UNSUPPORTED+'</p>';
-   return {title:'パスキーを削除',body:'<p>直近のパスキー再認証を経て、この認証情報を削除します。</p><p>対象：'+esc(key.name||'名前未設定')+'</p><p class="tiny muted">本人確認は、登録済みのどのパスキーでも行えます（紛失した鍵も削除できます）。最後の有効なパスキーは削除できません。削除が完了すると、'+NOTIFY+'</p>'+warn+'<p id="account-dialog-status" class="tiny muted" role="status" aria-live="polite" hidden></p>',submit:'本人確認して削除',origin:'account-delete-'+value.index,enabled:supported()};
+   return {title:'パスキーを削除',body:'<p>登録済みのメールアドレスへ確認メールを送り、そのリンクでの確認と、パスキーでの本人確認を経て、この認証情報を削除します。</p><p>対象：'+esc(key.name||'名前未設定')+'</p><p class="tiny muted">本人確認は、登録済みのどのパスキーでも行えます（紛失した鍵も削除できます）。最後の有効なパスキーは削除できません。削除が完了すると、'+NOTIFY+'</p>'+warn+'<p id="account-dialog-status" class="tiny muted" role="status" aria-live="polite" hidden></p>',submit:'確認メールを送る',origin:'account-delete-'+value.index,enabled:supported()};
   }
   if(kind!=='email'||typeof value.email!=='string'||!value.email||value.email.length>254)throw Error('input');
   pendingEmail={email:value.email,busy:false,controller:null,done:false};
@@ -358,30 +400,39 @@
   }catch(e){if(live()){dialogStatus('error',errorText(e));button.disabled=false;}}
   finally{if(live())d.busy=false;}
  }
- async function submit(ctx){
+async function submit(ctx){
   if(pendingEmail)return submitEmail(ctx);
   const d=pendingDelete,button=document.querySelector('#modal-submit');
   if(!d||d.busy||d.done||!button||button.disabled)return;
   if(!supported()){dialogStatus('error',UNSUPPORTED);return;}
-  const g=++deleteGen,c=new AbortController();d.controller=c;d.busy=true;button.disabled=true;dialogStatus('info','端末で本人確認を行ってください。');
+  const g=++deleteGen,c=new AbortController();d.controller=c;d.busy=true;button.disabled=true;
   const live=()=>g===deleteGen&&pendingDelete===d;
   try{
-   const b=await post('delete-begin',{ref:d.ref},c.signal);if(!live())return;
-   if(!b.ok){
-    if(b.status===401){ctx.expired();return;}
-    if(b.status===404||b.status===409){stale=true;d.done=true;dialogStatus('error','削除する対象が見つかりません。すでに削除された、または一覧が古い可能性があります。閉じて最新の一覧を確認してください。');return;}
-    dialogStatus('error',b.status===429?THROTTLED:'本人確認を開始できませんでした。時間をおいてお試しください。');button.disabled=false;return;
+   if(!d.begun){
+    // 1. 削除を始める：確認メールを送る（メールのリンクでの確認が済むまで、削除は完了しない）
+    dialogStatus('info','確認メールの送信を依頼しています。');
+    const b=await post('delete-begin',{ref:d.ref},c.signal);if(!live())return;
+    if(!b.ok){
+     if(b.status===401){ctx.expired();return;}
+     if(b.status===404||b.status===409){stale=true;d.done=true;dialogStatus('error','削除する対象が見つかりません。すでに削除された、または一覧が古い可能性があります。閉じて最新の一覧を確認してください。');return;}
+     dialogStatus('error',b.status===429?THROTTLED:b.status===503?MAIL_OFF_DELETE:'削除を始められませんでした。時間をおいてお試しください。');button.disabled=false;return;
+    }
+    const begun=await readJson(b);if(!live())return;
+    if(!begun||typeof begun.proofId!=='string'||!begun.options||typeof begun.options!=='object'||typeof begun.mailAccepted!=='boolean')throw Error('shape');
+    d.begun=begun;button.textContent='確認した、続けて本人確認';
+    dialogStatus('info',DELETE_MAIL_SENT);button.disabled=false;return;
    }
-   const begun=await readJson(b);if(!live())return;
-   if(!begun||typeof begun.proofId!=='string'||!begun.options||typeof begun.options!=='object')throw Error('shape');
+   // 2. メールのリンクを確認したあと：パスキーで本人確認して削除する
+   dialogStatus('info','端末で本人確認を行ってください。');
    let credential;
-   try{credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(begun.options),signal:c.signal});}
+   try{credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(d.begun.options),signal:c.signal});}
    catch(e){if(!live())return;dialogStatus('error',errorText(e));button.disabled=false;return;}
    if(!live())return;
    if(!credential){dialogStatus('error','本人確認を完了できませんでした。');button.disabled=false;return;}
-   const r=await post('delete-complete',{proofId:begun.proofId,credential:JSON.stringify(credential.toJSON())},c.signal);if(!live())return;
+   const r=await post('delete-complete',{proofId:d.begun.proofId,credential:JSON.stringify(credential.toJSON())},c.signal);if(!live())return;
    if(r.ok){d.done=true;stale=true;notice={kind:'info',text:'パスキー「'+(d.name||'名前未設定')+'」を削除しました。'+NOTIFY};ctx.close();return;}
    if(r.status===401){ctx.expired();return;}
+   if(r.status===412){dialogStatus('error','メールのリンクでの確認がまだ完了していません。届いたメールのリンクを開いて「メールの確認を完了する」を押してから、もう一度押してください。');button.disabled=false;return;}
    if(r.status===409){stale=true;d.done=true;dialogStatus('error','最後のパスキーは削除できません。または、対象はすでに変更されています。閉じて最新の一覧を確認してください。');return;}
    if(r.status===429){dialogStatus('error',THROTTLED);button.disabled=false;return;}
    dialogStatus('error','本人確認を完了できませんでした。閉じて、もう一度「削除」から始めてください。');stale=true;d.done=true;

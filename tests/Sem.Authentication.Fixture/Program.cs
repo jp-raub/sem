@@ -210,8 +210,8 @@ else{
   // 最後の確認リンク（Last）と、宛先ごとの全件名（通知メールの記録）。
   app.MapGet("/fixture/account-passkey-mail",(string user)=>{
    if(!AccountPasskeyFixture.Known(user))return Results.NotFound();
-   var m=joinMail.Last(MailRecorder.Addition,AccountPasskeyFixture.EmailOfId(user));var all=joinMail.For(AccountPasskeyFixture.EmailOfId(user));
-   return Results.Json(new{count=all.Subjects.Length,link=m.Link,to=m.To,subjects=all.Subjects});
+   var m=joinMail.Last(MailRecorder.Addition,AccountPasskeyFixture.EmailOfId(user));var dm=joinMail.Last(MailRecorder.Deletion,AccountPasskeyFixture.EmailOfId(user));var all=joinMail.For(AccountPasskeyFixture.EmailOfId(user));
+   return Results.Json(new{count=all.Subjects.Length,link=m.Link,deletionLink=dm.Link,to=m.To,subjects=all.Subjects});
   });
   app.MapPost("/fixture/account-passkey-expire",async(string user,string what,ApplicationDbContext db)=>{
    if(!AccountPasskeyFixture.Known(user)||what is not("link" or "registration"))return Results.NotFound();
