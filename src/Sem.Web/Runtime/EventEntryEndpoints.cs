@@ -499,7 +499,7 @@ public static class EventEntryEndpoints
                     break;
                 case EventEntryStatus.Conflict:
                     c.Response.StatusCode = StatusCodes.Status409Conflict;
-                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "notPending" ? "この申請は既に判断または取り下げられています。" : SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted);
+                    await c.Response.WriteAsJsonAsync(new { error = r.Code == "notPending" ? "この申請は既に判断または取り下げられています。" : r.Code == "selfDecision" ? "自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。" : SelfAssignmentChanged, code = r.Code, slotIds = r.SlotIds }, c.RequestAborted);
                     break;
                 default: await Reject(c, r.Status, SelfReleaseFailed); break;
             }
