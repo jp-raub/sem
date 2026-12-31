@@ -544,6 +544,12 @@ await using (var h = await Harness.StartAsync())
     var r404c = await c.Post(Base + "delete-begin", new { @ref = "not-a-ref" });
     Check(r404a.Code == 404 && r404b.Code == 404 && r404c.Code == 404 && r404a.Body == r404b.Body && r404b.Body == r404c.Body, "他人のref・存在しないref・不正なrefは一律404（同一本文）");
     Check(await h.Db(d => d.PasskeyDeletionProofs.CountAsync()) == 0 && await KeyCount(h, u) == 3, "404の要求はDBを変えない");
+    // 名前変更：本人のrefだけ。名前の規則は追加時と同じ。鍵の数・他人の鍵・再認証は変わらない。
+    Check((await c.Post(Base + "rename", new { @ref = otherRefs[0], name = "Stolen" })).Code == 404 && (await c.Post(Base + "rename", new { @ref = new string('A', 64), name = "Stolen" })).Code == 404, "他人のref・存在しないrefの名称変更は404");
+    Check((await c.Post(Base + "rename", new { @ref = refs[1], name = "" })).Code == 400 && (await c.Post(Base + "rename", new { @ref = refs[1], name = new string('x', 61) })).Code == 400 && (await c.Post(Base + "rename", new { @ref = refs[1], name = "a\u200Bb" })).Code == 400, "空・61文字・書式文字の名称変更は400");
+    Check((await c.Post(Base + "rename", new { @ref = refs[1], name = "  Renamed key  " })).Code == 200, "本人のパスキーは名称変更できる");
+    var renamedState = (await c.Get(Base + "state")).Body;
+    Check(renamedState.Contains("\"Renamed key\"") && !renamedState.Contains("Stolen") && await KeyCount(h, u) == 3 && !(await co.Get(Base + "state")).Body.Contains("Renamed key"), "名称変更は前後空白を除いて保存し、鍵の数と他人の一覧は変えない");
 
     var b = await BeginDelete(h, c, refs[0], confirm: false);
     var proof = await h.Db(d => d.PasskeyDeletionProofs.AsNoTracking().SingleAsync(p => p.Id == b.ProofId));
