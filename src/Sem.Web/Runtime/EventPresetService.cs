@@ -117,8 +117,8 @@ public static class EventPresetRules
             var required = Flag(f["required"], "required");
             var isPublic = Flag(f["public"], "public");
             var publicText = Flag(f["publicText"], "publicText");
-            // イベント設問の保存モデルのCHECK（PublicText=0 OR (Type='Text' AND Public=1)）と同じ条件。
-            if (publicText && !(type == "Text" && isPublic)) throw new EventPresetInputException("publicText");
+            // イベント設問の保存モデルのCHECK（PublicText=0 OR Type='Text'）と同じ条件。本文の公開は集計の公開と別に選べる（QRQ15）。
+            if (publicText && type != "Text") throw new EventPresetInputException("publicText");
             items.Add(new QuestionPresetItem(text, type, required, isPublic, publicText));
         }
         return new(QuestionSection, op, version, JsonSerializer.Serialize(new { items }, Canonical), "設問" + items.Count + "件");

@@ -716,7 +716,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         b.Entity<EventQuestion>().ToTable("EventQuestions",t=> {
             t.HasCheckConstraint("CK_EventQuestions_Type","\"Type\" IN ('YesNo','Text')");
             t.HasCheckConstraint("CK_EventQuestions_Text","length(\"Text\") BETWEEN 1 AND 200");
-            t.HasCheckConstraint("CK_EventQuestions_PublicText","\"PublicText\"=0 OR (\"Type\"='Text' AND \"Public\"=1)");
+            t.HasCheckConstraint("CK_EventQuestions_PublicText","\"PublicText\"=0 OR \"Type\"='Text'");
         });
         b.Entity<EventQuestion>().HasOne<SessionEvent>().WithMany().HasForeignKey(x=>x.EventId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<EventQuestion>().HasIndex(x=>new{x.EventId,x.SortOrder});

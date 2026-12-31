@@ -439,3 +439,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 主キー `Id`。`EventId`（`SessionEvents`）・`UserId`（`AspNetUsers`）・`OperationId`（NULL可。`RegistrationOperations`）はいずれもFK・Restrict。`Kind` は CHECK（SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested）。宛先・イベント名は `ProtectedPayload`（Data Protection）にだけ置く。
 - この変更は表を足すだけで、動作は変えない。積む・まとめる・送る処理は後続のPR（migrationなし）。イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
+
+### 設問の本文の公開を集計の公開と別にする（migration `RelaxEventQuestionPublicText`）
+
+有効migrationは**84件**（直前は `AddRegistrationMailItems`）。**表 `EventQuestions` のCHECK `CK_EventQuestions_PublicText` を緩めるだけ**（`PublicText=0 OR (Type='Text' AND Public=1)` → `PublicText=0 OR Type='Text'`。列・行・FKは変えない）。決定はQRQ15（12/31 りょうすけ：集計の公開と自由記述の本文の公開を別々に切り替えられるようにする）。
+
+- 緩めるだけなので、既存の行はすべて新しい条件を満たす。表は再作成（SQLiteのCHECK変更）だが、行はそのまま移す。`EventQuestionAnswers` のFKは変えない。
+- 公開の見え方：集計の公開（`Public`）＝回答数と回答者の公開。本文の公開（`PublicText`）＝自由記述の回答本文の公開（自由記述の設問だけ）。本文だけ公開のときは、回答者の名前も本文ごとの件数も出さず、本文を1件ずつ出す。
+- 区分は前例どおり manual（CHECKの変更を含むため）。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventAdmin.Checks`（設問の保存・プリセット）、`tests/Sem.PublicAnswer.Checks`（公開の回答の投影）。

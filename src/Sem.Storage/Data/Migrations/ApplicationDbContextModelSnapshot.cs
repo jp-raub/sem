@@ -1230,7 +1230,7 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
                     b.ToTable("EventQuestions", null, t =>
                         {
-                            t.HasCheckConstraint("CK_EventQuestions_PublicText", "\"PublicText\"=0 OR (\"Type\"='Text' AND \"Public\"=1)");
+                            t.HasCheckConstraint("CK_EventQuestions_PublicText", "\"PublicText\"=0 OR \"Type\"='Text'");
 
                             t.HasCheckConstraint("CK_EventQuestions_Text", "length(\"Text\") BETWEEN 1 AND 200");
 
