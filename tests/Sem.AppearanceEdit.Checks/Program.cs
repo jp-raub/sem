@@ -281,6 +281,7 @@ Check(siteOk.Code == 200 && siteOk.Json().GetProperty("version").GetInt64() == 1
 Check((await cb.Get(CssApi)).Json().GetProperty("site").GetProperty("css").GetString() == ".hero{border-radius:0}" && (await cb.Get(CssApi)).Json().GetProperty("site").GetProperty("enabled").GetBoolean(), "サイトのCSSは全員の読取に含まれる");
 var audit = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.Action == "SiteCustomCssChanged").ToListAsync());
 Check(audit.Count == 1 && audit[0].ActorId == cssAdmin.Id && audit[0].EntityId == "site" && audit[0].Detail == "有効；" + ".hero{border-radius:0}".Length + "文字" && !JsonSerializer.Serialize(audit).Contains("hero"), "サイトCSSの変更を監査へ記録（本文は書かず、有効・無効と文字数だけ）");
+Check(audit[0].BeforeState is not null && audit[0].AfterState is not null && !(audit[0].BeforeState + audit[0].AfterState).Contains("hero") && AuditState.Parse(audit[0].AfterState)?.Any(k => k.Key == "文字数") == true, "サイトCSSの監査に操作前後の状態データが残る（本文は入れず、有効・無効と文字数だけ）");
 Check((await cadm.Post(CssSite, CssBody(0, "a{}", true))).Code == 409, "サイトの古い版は409（監査も増えない）");
 var cssAdmin2Client = (await h.Login(cssAdmin2)).Client;
 Check((await cadm.Post(CssSite, CssBody(1, "a{color:red!important}", true))).Code == 400 && (await cssAdmin2Client.Post(CssSite, CssBody(1, ".hero{border-radius:0}", false))).Code == 200, "サイトでも危険な記法は400・無効化は保存できる");
