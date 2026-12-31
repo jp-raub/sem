@@ -189,6 +189,10 @@ static class ProxyAnswersChecks
         Check((await h.Db(d => d.Audits.AsNoTracking().CountAsync(x => x.Action == EventEntryService.AnswersAction))) == 0, "本人の回答更新の監査（EventAnswersUpdated）は書かない（代理の行だけ）");
         Check((await h.Db(d => d.EventParticipantStates.AsNoTracking().CountAsync())) == 0 && await Owner(h, Sl(E1, "s1", "gt")) == sa.Id, "参加状態・枠は変えない");
         await NoLeak(h, "全体管理者の代理の回答更新", r1, sa, admin);
+        var inbox = await h.Db(d => d.Messages.AsNoTracking().Where(m => m.UserId == sa.Id).ToListAsync());
+        Check(inbox.Count == 1 && inbox[0].Title == "「合成の代理回答 " + E1 + "」の設問への回答が、管理者（合成 全体管理者）により更新されました" && inbox[0].Body == inbox[0].Title && !inbox[0].Body.Contains(Secret) && !inbox[0].Body.Contains(ReasonSentinel) && !inbox[0].Body.Contains('@'),
+            "代理の回答更新は本人の受信箱へ1通（イベント名・変更者の表示名だけ。回答の値・理由・メールを載せない）");
+        Check((await h.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.UserId != sa.Id))) == 0, "受信箱に載るのは対象者だけ（管理者・他の人へは出ない）");
 
         // ---- メール文面（代理の回答更新の分岐・変更者名・理由と値が出ない） -------------------------------------------------------------
         var mail1 = BusinessMailComposer.Compose(mails[0].Id, mails[0].Kind, p1!);
