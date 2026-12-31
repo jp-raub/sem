@@ -183,7 +183,9 @@ static class SelfReleaseChecks
             "申請しただけでは登録は変わらない（枠・操作記録・解除の監査なし）");
         var reqRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync());
         Check(reqRow.Id == req1.GetProperty("id").GetString() && reqRow.UserId == ua.Id && reqRow.EventId == E && reqRow.Target == S("s1", "gt") && reqRow.Status == "Pending" && reqRow.Reason == "合成の理由です" && reqRow.DecidedAt is null, "申請の行（本人・イベント・対象・理由・Pending）");
-        var inbox = await h.Db(async d => await d.Messages.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+        var inboxAll = await h.Db(async d => await d.Messages.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+        Check(inboxAll.Count(x => x.UserId == ua.Id && x.Title.Contains("取り消しを申請しました")) == 1 && inboxAll.Count(x => x.UserId == ua.Id) == 1, "申請した本人の受信箱へ、申請の受付が1件");
+        var inbox = inboxAll.Where(x => x.UserId != ua.Id).ToList();
         Check(inbox.Count == 2 && inbox.Select(x => x.UserId).Order(StringComparer.Ordinal).SequenceEqual(new[] { mgr.Id, gadm.Id }.Order(StringComparer.Ordinal)) && inbox.All(x => x.Title == "登録の取り消しの申請が届きました" && x.Body.Contains("アルファ") && !x.Body.Contains("合成の理由")), "担当管理者と全体管理者の受信箱へ通知（申請者・他の参加者へは出さない。理由は通知に書かない）");
         // 冪等・重複
         var afterOk = await State(h);
