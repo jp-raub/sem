@@ -248,10 +248,11 @@ public sealed class PartPresetEditService(ApplicationDbContext db, TimeProvider 
             if (rows != 1) throw new Abort(new(EventAdminStatus.Failed));
         }
         var createdIds = new List<string>();
+        var createdInputs = new Dictionary<string, PartPresetInput>(StringComparer.Ordinal);
         foreach (var (p, index) in added)
         {
             var id = Guid.NewGuid().ToString();
-            createdIds.Add(id);
+            createdIds.Add(id); createdInputs[id] = p;
             db.PartPresets.Add(new PartPreset { Id = id, Name = p.Name, NormalizedName = EventCreationRules.Normalize(p.Name), Category = p.Category, SortOrder = index });
         }
         if (createdIds.Count > 0)
@@ -293,8 +294,21 @@ public sealed class PartPresetEditService(ApplicationDbContext db, TimeProvider 
         actions.AddRange(deleted.Select(p => (DeletedAction, p.Id)));
         if (moved) actions.Add((MovedAction, "site"));
         var at = now.ToUnixTimeSeconds();
+        var editedById = edited.ToDictionary(x => x.Stored.Id, StringComparer.Ordinal);
+        var deletedById = deleted.ToDictionary(x => x.Id, StringComparer.Ordinal);
         for (var i = 0; i < actions.Count; i++)
-            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = i == 0 ? detail : null, At = at });
+        {
+            var entity = actions[i].EntityId;
+            string? stateBefore = null, stateAfter = null;
+            if (createdInputs.TryGetValue(entity, out var made)) stateAfter = AuditState.Build(("名称", made.Name), ("分類", made.Category));
+            else if (editedById.TryGetValue(entity, out var changedRow))
+            {
+                stateBefore = AuditState.Build(("名称", changedRow.Stored.Name), ("分類", changedRow.Stored.Category));
+                stateAfter = AuditState.Build(("名称", changedRow.Input.Name), ("分類", changedRow.Input.Category));
+            }
+            else if (deletedById.TryGetValue(entity, out var gone)) stateBefore = AuditState.Build(("名称", gone.Name), ("分類", gone.Category));
+            db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = entity, Detail = i == 0 ? detail : null, At = at, BeforeState = stateBefore, AfterState = stateAfter });
+        }
         if (await db.SaveChangesAsync(ct) != actions.Count) throw new Abort(new(EventAdminStatus.Failed));
         db.ChangeTracker.Clear();
         return await CurrentAsync(ct);

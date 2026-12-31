@@ -61,8 +61,10 @@ static class WaitlistChecks
         Check(rel.Code == 200, "管理者の解除が成功する");
         Check(await h.Db(async x => await x.EventSpectators.AnyAsync(s => s.EventId == E && s.UserId == uc.Id)) && !await h.Db(async x => await x.EventSpectators.AnyAsync(s => s.EventId == E && s.UserId == ud.Id)), "先頭（先着）だけが観覧へ繰り上がる");
         Check((await h.Db(async x => await x.EventSpectatorWaits.Where(w => w.EventId == E).Select(w => w.UserId).ToListAsync())).SequenceEqual([ud.Id]), "繰り上がった人の待ちの行は消える");
-        var msgs = await h.Db(async x => await x.Messages.AsNoTracking().Where(m => m.UserId == uc.Id).ToListAsync());
-        Check(msgs.Count == 1 && msgs[0].Title.Contains("繰り上がり") && !msgs[0].Body.Contains(uc.Id), "繰り上がった人の受信箱へ通知が1件");
+        var allMsgs = await h.Db(async x => await x.Messages.AsNoTracking().Where(m => m.UserId == uc.Id).ToListAsync());
+        Check(allMsgs.Count(m => m.Title.Contains("キャンセル待ちを受け付け")) == 1, "キャンセル待ちの申込みで、受付の通知が1件");
+        var msgs = allMsgs.Where(m => m.Title.Contains("繰り上がり")).ToList();
+        Check(msgs.Count == 1 && !msgs[0].Body.Contains(uc.Id), "繰り上がった人の受信箱へ通知が1件");
         Check(await h.Db(async x => await x.Audits.AnyAsync(au => au.Action == EventWaitlistService.PromotedAction && au.EntityId == E)), "繰り上げは監査に残る");
         Check(await h.Db(async x => await x.EventParticipantStates.AnyAsync(p => p.EventId == E && p.UserId == uc.Id)), "参加状態の行が作られる");
 

@@ -1,4 +1,5 @@
 'use strict';
+const waitUntil = require('./wait-helper.cjs');
 // 管理者による登録の解除UI（WP16 PR④）の実ブラウザー検査。SEM_FOCUSED_EVENT_RELEASE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（POST /api/ui/events/{id}/releases）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（イベント・曲・利用者の用意、別人による先取り・先の解除）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
@@ -103,7 +104,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  const draftItems = () => page.locator('#release-draft li').allTextContents();
  const waitStatus = (...parts) => page.waitForFunction(p => { const t = document.querySelector('#edit-status')?.textContent || ''; return p.every(x => t.includes(x)); }, parts);
  // 保存ボタンを押し、要求が出て、保存中の表示が終わるまで待つ（結果不明の再送・形式違いの応答の検査用）。
- const attempt = async () => { const n = bodies.length; await page.locator('#commit-edit').click(); while (bodies.length === n) await sleep(30); await page.waitForFunction(() => !document.querySelector('#dirty-label').textContent.includes('保存しています')); };
+ const attempt = async () => { const n = bodies.length; await page.locator('#commit-edit').click(); await waitUntil(() => bodies.length !== n, '保存の要求', 20000, 30); await page.waitForFunction(() => !document.querySelector('#dirty-label').textContent.includes('保存しています')); };
 
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
  asNormal();

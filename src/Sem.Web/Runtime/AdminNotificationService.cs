@@ -69,6 +69,8 @@ public sealed class AdminNotificationService(ApplicationDbContext db, TimeProvid
         return new(items, SemMail.IsAvailable(mail), PushAvailability.IsConfigured(push), AdminNotificationPlanner.UsableAddress(email), hasDevice, AdminNotificationKinds.DefaultMail, AdminNotificationKinds.DefaultPush);
     }
 
+    static string Label(bool mail, bool push) => mail && push ? "メール・プッシュ" : mail ? "メール" : push ? "プッシュ" : "なし";
+
     public async Task<AdminNotificationResult> SaveAsync(AccountPasskeySession s, IReadOnlyList<AdminNotificationChange> changes, CancellationToken ct)
     {
         if (changes.Count is 0 or > 50 || changes.Select(c => c.Kind).Distinct(StringComparer.Ordinal).Count() != changes.Count || changes.Any(c => !AdminNotificationKinds.IsScreenKind(c.Kind) || c.ExpectedVersion is < 0 or > (1L << 53) || !c.Mail && !c.Push)) // どちらも選ばない保存は受け付けない（QNT2。少なくとも1つは必須）
@@ -87,22 +89,26 @@ public sealed class AdminNotificationService(ApplicationDbContext db, TimeProvid
                 var kinds = changes.Select(c => c.Kind).ToArray();
                 var current = await db.AdminNotificationPreferences.AsNoTracking().Where(p => p.UserId == s.UserId && kinds.Contains(p.Kind)).ToDictionaryAsync(p => p.Kind, StringComparer.Ordinal, ct);
                 var wrote = 0;
+                var beforeFields = new List<(string, object?)>(); var afterFields = new List<(string, object?)>();
                 foreach (var c in changes)
                 {
                     current.TryGetValue(c.Kind, out var row);
                     if ((row?.Version ?? 0) != c.ExpectedVersion) throw new Abort(new(AdminNotificationStatus.Conflict, Code: "version")); // 現在値は返さない（再読込を促す）
                     var (m, p) = AdminNotificationPlanner.Effective(row);
                     if (m == c.Mail && p == c.Push) continue; // 値が同じなら版を上げない（行なしで既定と同じ選択も行を作らない）
-                    if (row is null) { db.AdminNotificationPreferences.Add(new AdminNotificationPreference { UserId = s.UserId, Kind = c.Kind, MailEnabled = c.Mail, PushEnabled = c.Push, Version = 1, ChangedAt = now }); wrote++; continue; }
+                    if (row is null) { db.AdminNotificationPreferences.Add(new AdminNotificationPreference { UserId = s.UserId, Kind = c.Kind, MailEnabled = c.Mail, PushEnabled = c.Push, Version = 1, ChangedAt = now }); wrote++; beforeFields.Add((c.Kind, Label(m, p))); afterFields.Add((c.Kind, Label(c.Mail, c.Push))); continue; }
                     var userId = s.UserId; var kind = c.Kind; var expected = c.ExpectedVersion; var mail1 = c.Mail; var push1 = c.Push;
                     var rows = await db.AdminNotificationPreferences.Where(x => x.UserId == userId && x.Kind == kind && x.Version == expected)
                         .ExecuteUpdateAsync(u => u.SetProperty(x => x.MailEnabled, mail1).SetProperty(x => x.PushEnabled, push1).SetProperty(x => x.Version, expected + 1).SetProperty(x => x.ChangedAt, now), ct);
                     if (rows != 1) throw new Abort(new(AdminNotificationStatus.Conflict, Code: "version"));
                     wrote++;
+                    beforeFields.Add((c.Kind, Label(m, p))); afterFields.Add((c.Kind, Label(c.Mail, c.Push)));
                 }
                 if (wrote > 0)
                 {
-                    db.Audits.Add(new Audit { Id = KeyPrefix + Guid.NewGuid().ToString("N"), ActorId = s.UserId, Action = ChangedAction, EntityId = AuditEntity, At = now, Detail = "管理者向け通知の受け取り方法を変更" });
+                    var notifyBefore = AuditState.Build(beforeFields.ToArray());
+                    var notifyAfter = AuditState.Build(afterFields.ToArray());
+                    db.Audits.Add(new Audit { Id = KeyPrefix + Guid.NewGuid().ToString("N"), ActorId = s.UserId, Action = ChangedAction, EntityId = AuditEntity, At = now, Detail = "管理者向け通知の受け取り方法を変更", BeforeState = notifyBefore, AfterState = notifyAfter });
                     await db.SaveChangesAsync(ct); // 追加分（行・監査）。更新分は上の条件付きUPDATEで書き済み
                 }
                 db.ChangeTracker.Clear();

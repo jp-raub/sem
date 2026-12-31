@@ -201,7 +201,8 @@ binding = sha256hex( JSON配列["event-rollback/v1", eventId, snapshotId, previe
 | 10 | スナップショットを探す（`event-auto/manual/prerb` のどれか。別イベント・不明は null） | 404（4の本文と同じ） |
 | 11 | `backup.lock` を取る（終わりまで保持。保持が元のファイルを消せず、他のロールバック・手動取得・日次と直列になる） | 409 `busy` |
 | 12 | `verified.json` の sha256 照合（`VerifyFile`） | 500 `verify` |
-| 13 | migration一覧の一致（Q27） | 409 `incompatible` |
+| 13 | 対象の表の形の一致（Q27を改訂。migration一覧の完全一致は見ない。保管の列がすべて稼働中にあり、主キーが同じで、稼働中にだけある列は省略できる〔NULL可・既定値あり〕こと。戻すときは共通の列だけを書き、増えた列は現在の値・既定値のままにする） | 409 `incompatible`（「取ったあとに保存の形が変わったため戻せません」） |
+| 13a | 古い版で取った保管：取ったあとに増えた設定の表（`EventSnapshotCatalog.MayBeAbsent`＝今は `EventCheckinItems`）が保管に無ければ、その表に触れず今のまま残して戻せる。参加登録・キャンセル待ちなどの表が無い保管は戻さない | 409 `incompatible` |
 | 14 | **読み取りだけの事前照合**：既存の `EventRollbackPreview.Compute` で指紋を作り直し、本文の `previewFingerprint` と比べる【私の判断。正本6.1に追加】。不一致なら退避ファイルを作らずに返す（無駄な prerb を減らす） | 409 `changed` |
 | 15 | **直前の退避**（4.3）を作り検証する | 500＋段階の固定語（`space`／`copy`／`verify`／`mark`／`remnant-limit`） |
 | 16 | 専用接続を開き、対象スナップショットを `snap`、退避を `pre` として**読み取り専用でATTACH**（トランザクションの外。SQLiteはトランザクション中のATTACHを拒む） | 500 `failed` |
@@ -489,7 +490,7 @@ PK：`(OperationId, UserId)`。索引：`IX_EventRollbackAffectedUsers_UserId`�
 | E-9 | 一意索引の衝突（有効フェーズ・パート名・`TimeParts.SongId`）を合成で作り、409 `conflict`・DB不変 |
 | E-10 | 途中失敗：各段階（置き換えの途中・監査の挿入・FK違反・テーマ削除済み）で例外／違反を注入し、DBの全表の指紋が実行前と一致、`EventRollbackOperations`・`Audits` が増えない |
 | E-11 | 同時操作：実行中の別接続の登録が待たされてから成功（直列化）。`backup.lock` を他が持つと409 `busy` |
-| E-12 | `incompatible`（migration一覧の違うスナップショット）・`verify`（改ざんしたファイル）・`disabled`（BackupSettingsなし） |
+| E-12 | `incompatible`（保管にある列が稼働中に無い＝形の違うスナップショット。migrationが増えただけなら戻せる）・`verify`（改ざんしたファイル）・`disabled`（BackupSettingsなし） |
 | E-13 | 権限：非管理者・他イベントの担当・不明イベント・別イベントの snapshotId・実行APIが無効、が同じ本文の404。限定Cookie 403、未ログイン401、CSRFなし400、権限が入力検査より先（非管理者に400を返さない） |
 | E-14 | 監査：`EventRolledBack` の `Detail` に理由・名前・ID が無く、T56・T63の読取で日本語ラベル。`EventSnapshotTaken` のラベルも出る |
 | E-15 | 応答：`notification.state = "not-connected"`、`EventRollbackOperations.NotificationState='Unconnected'`、`EventRollbackAffectedUsers` が影響一覧と一致し、停止中・未確認は `Skipped` |

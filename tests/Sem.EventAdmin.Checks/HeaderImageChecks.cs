@@ -150,6 +150,7 @@ static class HeaderImageChecks
         Check(await h.Db(d => d.SessionEvents.AsNoTracking().Where(x => x.Id == id).Select(x => x.RowVersion).SingleAsync()) == versionBefore, "イベントの版（RowVersion）は変わらない");
         var audit = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == id && a.Action == EventHeaderImageService.SavedAction).ToListAsync());
         Check(audit.Count == 1 && audit[0].ActorId == admin.Id && audit[0].Detail == "ヘッダー画像を設定" && !(audit[0].Detail ?? "").Contains(Secret), "監査に設定を1件（画像のバイト・ファイル名を書かない）");
+        Check(audit[0].BeforeState is not null && AuditState.Parse(audit[0].BeforeState)?.Any(k => k.Value == "なし") == true && AuditState.Parse(audit[0].AfterState)?.Any(k => k.Value == "あり") == true, "ヘッダー画像の監査に操作前（なし）・操作後（あり）の状態データが残る");
         var read = await ca.Get(Path(id));
         Check(read.Code == 200 && read.Headers.Contains("image/png"), $"既存の読取（GET）で画像を取得できる（{read.Code} {read.Headers.Replace("\n", " ")}）");
         Check((await ca.Get($"/api/ui/events/{id}/overview/editor")).Json().GetProperty("hasHeader").GetBoolean(), "概要の編集用読取のhasHeaderがtrue");

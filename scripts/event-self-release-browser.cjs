@@ -1,4 +1,5 @@
 'use strict';
+const waitUntil = require('./wait-helper.cjs');
 // 本人による登録の取り消しUIの実ブラウザー検査。SEM_FOCUSED_SELF_RELEASE=1 で product-authentication-browser.cjs から呼ぶ。
 // 実製品ホスト（POST /api/ui/events/{id}/my-releases）を合成DB・仮想認証器のログイン（実暗号）で操作する。実DB・実鍵・実メール・実機は使わない。
 // 検査専用の状態操作（イベント・曲・利用者の用意、別人による先取り、フェーズの切替）は、合成DBへ node:sqlite と製品の公開APIだけで行う（製品コードに検査専用の経路を足さない）。
@@ -78,7 +79,7 @@ async function body({ page, context, base, check, database }) {
  const mErr = async () => (await page.locator('#modal-error').textContent()).trim();
  const toastText = () => page.evaluate(() => { const t = document.querySelector('#toast'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : ''; });
  const clearToast = () => page.evaluate(() => { const t = document.querySelector('#toast'); if (t) { t.style.display = 'none'; t.textContent = ''; } });
- const refetched = async n => { while (detailGets <= n) await sleep(20); await sleep(250); };
+ const refetched = async n => { await waitUntil(() => detailGets > n, '詳細の再取得', 20000); await sleep(250); };
  const waitErr = text => page.waitForFunction(t => document.querySelector('#modal-error').textContent.includes(t), text);
 
  await page.goto(base + '/#/'); await page.waitForSelector('#signed-in-person');
@@ -170,7 +171,7 @@ async function body({ page, context, base, check, database }) {
  const dg = detailGets;
  await mSubmit.dblclick();
  await page.waitForFunction(() => document.querySelector('#modal-form').getAttribute('aria-busy') === 'true');
- while (bodies.length < n0 + 1) await sleep(20);
+ await waitUntil(() => bodies.length >= n0 + 1, '取り消しの要求', 20000);
  await page.keyboard.press('Escape'); await sleep(250);
  check(await dlg.evaluate(d => d.open) && await mSubmit.isDisabled() && bodies.length === n0 + 1, '送信中：Escapeで閉じず、二重クリックでも要求は1回');
  release(); await sClosed(); await page.unroute(MINEGLOB); await refetched(dg);

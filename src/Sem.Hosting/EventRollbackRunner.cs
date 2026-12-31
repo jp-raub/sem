@@ -425,9 +425,13 @@ public sealed class EventRollbackRunner(TimeProvider clock, Func<string, Task>? 
     Dictionary<string, long> Replace(SqliteConnection c, SqliteTransaction tx, Spec spec, string eventId, DateTimeOffset now)
     {
         var table = EventSnapshotCatalog.Included.Single(t => t.Name == spec.Table);
-        var (mainColumns, mainPk) = Columns(c, tx, "main", spec.Table);
+        var (liveColumns, mainPk) = Columns(c, tx, "main", spec.Table);
         var (snapColumns, _) = Columns(c, tx, "snap", spec.Table);
-        if (mainColumns.Count == 0 || !mainColumns.SequenceEqual(snapColumns, StringComparer.Ordinal) || !mainPk.SequenceEqual(spec.Keys, StringComparer.Ordinal)
+        // 保管のあとに増えた列（稼働中にだけある列）は、戻さずに現在の値（新規の行は既定値）のままにする。保管にある列は、事前に形を確認済み（ShapeCompatible）。
+        if (snapColumns.Count == 0 && EventSnapshotCatalog.MayBeAbsent.Contains(spec.Table))
+            return new Dictionary<string, long>(StringComparer.Ordinal) { ["upserted"] = 0, ["softDeleted"] = 0, ["deleted"] = 0 }; // 古い保管に無い表は、今のままにする
+        var mainColumns = liveColumns.Where(snapColumns.Contains).ToList();
+        if (mainColumns.Count == 0 || mainColumns.Count != snapColumns.Count || !mainPk.SequenceEqual(spec.Keys, StringComparer.Ordinal)
             || spec.Keys.Any(k => !mainColumns.Contains(k)) || spec.Version is not null && !mainColumns.Contains(spec.Version) || spec.Mode == "soft" && !mainColumns.Contains("DeletedAt"))
             throw new InvalidOperationException();
         var t = Q(spec.Table);

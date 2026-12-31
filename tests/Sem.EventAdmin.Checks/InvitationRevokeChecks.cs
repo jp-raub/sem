@@ -195,6 +195,7 @@ static class InvitationRevokeChecks
         Check(await OtherInvitations(h, victim) == others, "他の招待の行は1つも変わらない");
         var audits = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == victim).ToListAsync());
         Check(audits.Count == 1 && audits[0].Action == "InvitationEmergencyRevoked" && audits[0].ActorId == admin.Id && audits[0].Id.StartsWith("ivr:") && audits[0].At == now, "監査は1行（InvitationEmergencyRevoked・EntityId＝招待ID・ivr:）");
+        Check(AuditState.Parse(audits[0].BeforeState)?.Any(k => k.Value == "有効") == true && AuditState.Parse(audits[0].AfterState)?.Any(k => k.Value.StartsWith("無効")) == true && !(audits[0].BeforeState + audits[0].AfterState).Contains("誤って共有"), "招待の取り消しの監査に操作前後の状態データが残る（理由・リンクは入れない）");
         // 既存ユーザーは失効させない。
         var stampAfter = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == registered.Id).Select(u => u.SecurityStamp).SingleAsync());
         var regRow = await h.Db(d => d.Users.AsNoTracking().SingleAsync(u => u.Id == registered.Id));

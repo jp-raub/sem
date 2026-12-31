@@ -750,6 +750,8 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         var expected = db.ChangeTracker.Entries().Count(x => x.State != EntityState.Unchanged);
         if (await db.SaveChangesAsync(ct) != expected) throw new Abort(new(EventEntryStatus.Failed));
         db.ChangeTracker.Clear();
+        // 受信箱とPush（本人の操作なので、操作した端末へはPushを送らない）。同じトランザクション。
+        await RegistrationNotices.AddSimpleAsync(db, waitlisted ? RegistrationNotices.SpectatorWaitingKind : RegistrationNotices.SpectatorConfirmedKind, e.Title, key, me, at, s.SessionHash, ct);
         return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, Waitlisted: waitlisted);
     }
 

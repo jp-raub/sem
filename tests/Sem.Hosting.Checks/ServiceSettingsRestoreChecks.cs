@@ -63,17 +63,26 @@ static partial class BackupRunnerChecks
         var (content, migrations, stage) = ServiceSettingsRestorer.Load(l.Bk, id);
         Check(stage == "ok" && content is not null && migrations!.Length > 0, "保管を探して整合を確認できる");
         Check(ServiceSettingsRestorer.Load(l.Bk, new string('f', 32)).Stage == "not-found" && ServiceSettingsRestorer.Load(l.Bk, "../x").Stage == "not-found" && ServiceSettingsRestorer.Load(l.Bk, "ABCDEF" + new string('0', 26)).Stage == "not-found", "無い・不正な指定は not-found");
+        // 形の版：保管に記録される。版が違えば戻さない。版の記録が無い古い保管は1とみなして戻せる。
+        var markerPath = Directory.EnumerateDirectories(l.Bk).Where(d => d.EndsWith("-" + id, StringComparison.Ordinal)).Select(d => Path.Combine(d, "verified.json")).Single();
+        var markerText = File.ReadAllText(markerPath);
+        Check(markerText.Contains("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion, StringComparison.Ordinal), "保管に形の版が記録される");
+        File.WriteAllText(markerPath, markerText.Replace("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion, "\"shapeVersion\":" + (ServiceSettingsRestorer.ShapeVersion + 1), StringComparison.Ordinal));
+        Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "schema", "形の版が違う保管は戻さない（schema）");
+        File.WriteAllText(markerPath, markerText.Replace("\"shapeVersion\":" + ServiceSettingsRestorer.ShapeVersion + ",", "", StringComparison.Ordinal));
+        Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "ok", "形の版の記録が無い古い保管は1とみなして戻せる");
+        File.WriteAllText(markerPath, markerText);
         var unver = SsFake(l, SsNow.AddDays(-1), verified: false);
         Check(ServiceSettingsRestorer.Load(l.Bk, SsId(unver)).Stage == "unverified", "作成途中の保管は戻せない（unverified）");
 
         // ---- 試算：何も変えない ----
-        var dry = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: true);
+        var dry = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true);
         Check(dry.Stage == "ok" && dry.Total > 0 && dry.Tables.All(t => t.Changed > 0), "試算：全項目に変更がある " + string.Join(",", dry.Tables.Select(t => t.Table + "=" + t.Changed)));
         Check(Fixed(l) == stateB, "試算は何も変えない");
 
         // ---- 適用 ----
         var vBefore = Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ServiceSettings\"");
-        var done = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: false);
+        var done = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: false);
         Check(done.Stage == "ok" && done.Total == dry.Total, "適用：試算と同じ件数");
         var after = Fixed(l);
         // 回答ありの設問Q2・使われている配色は残る（使わない／別の扱い）ので、Aとの差はそれだけになる。
@@ -91,19 +100,53 @@ static partial class BackupRunnerChecks
         Check(Scalar(l.Db, "SELECT count(*) FROM \"MailSettingsRevisions\"") == 1 && Q(l, "SELECT \"State\" FROM \"MailSettingsRevisions\"") == "Draft", "メール送信設定には触れない");
         Check(Q(l, "SELECT \"UpdatedBy\" FROM \"BackupSchedules\"") == "synthetic" && Scalar(l.Db, "SELECT \"UpdatedAt\" FROM \"BackupSchedules\"") == SsNow.ToUnixTimeSeconds(), "更新者・時刻は戻した操作の値");
         // 2回目は変更なし（同じ内容に触れない・版も上げない）
-        var again = ServiceSettingsRestorer.Apply(l.Db, content!, migrations!, "synthetic", SsNow, dryRun: false);
+        var again = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: false);
         Check(again.Stage == "ok" && again.Total == 0 && Fixed(l) == after && Scalar(l.Db, "SELECT \"RowVersion\" FROM \"ServiceSettings\"") == vBefore + 1, "もう一度戻しても変更なし（版も上げない）");
 
         // ---- 拒否・失敗 ----
-        var stale = ServiceSettingsRestorer.Apply(l.Db, content!, [.. migrations!, "20990101_Future"], "synthetic", SsNow, dryRun: false);
-        Check(stale.Stage == "migrations" && Fixed(l) == after, "migrationが違えば戻さない（migrations）");
+        // 形の判定（migrationの一覧は見ない）：無関係なmigrationが増えても、列が合えば戻せる。
+        Exec(l.Db, "INSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") VALUES ('29991231000000_Unrelated','10.0.0')");
+        var moreMig = ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true);
+        Check(moreMig.Stage == "ok", "保管のあとにmigrationが増えても、設定の表の形が同じなら戻せる");
+        Exec(l.Db, "ALTER TABLE \"ServiceSettings\" ADD COLUMN \"NewNullable\" TEXT NULL");
+        Exec(l.Db, "ALTER TABLE \"ServiceSettings\" ADD COLUMN \"NewWithDefault\" INTEGER NOT NULL DEFAULT 5");
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Stage == "ok", "今の表にだけある列が省略できる（NULL可・既定値あり）なら戻せる");
+        string Mutate(Action<System.Text.Json.Nodes.JsonObject> f) { var n = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject(); f(n["tables"]!["ServiceSettings"]![0]!.AsObject()); return n.ToJsonString(); }
+        var extra = System.Text.Encoding.UTF8.GetBytes(Mutate(o => o["GoneColumn"] = 1));
+        var missing = System.Text.Encoding.UTF8.GetBytes(Mutate(o => o.Remove("Name")));
+        Check(ServiceSettingsRestorer.Apply(l.Db, extra, "synthetic", SsNow, dryRun: false).Stage == "schema" && Fixed(l) == after, "保管にあって今の表に無い列（削除・改名）があれば戻さない（schema）");
+        Check(ServiceSettingsRestorer.Apply(l.Db, missing, "synthetic", SsNow, dryRun: false).Stage == "schema" && Fixed(l) == after, "今の表の必須の列が保管に無ければ戻さない（schema）");
+        Exec(l.Db, "CREATE TABLE \"ZzNeedsColumn\" (\"A\" INTEGER)"); // 戻す対象外の表の追加は影響しない
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Stage == "ok", "戻す対象でない表の追加は影響しない");
         Exec(l.Db, "UPDATE \"ServiceSettings\" SET \"Name\"='C名'");
         var bad = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, tables = ServiceSettingsBackupCatalog.Tables.ToDictionary(t => t, t => t switch {
             "ServiceSettings" => (object)new[] { new Dictionary<string, object?> { ["Id"] = 1, ["Name"] = "Z名", ["Description"] = "", ["RowVersion"] = 1, ["DeliveryRetentionDays"] = 90, ["DailyDigestHourJst"] = 8 } },
             "ProfileQuestions" => new[] { new Dictionary<string, object?> { ["Id"] = "x", ["Text"] = "t", ["Type"] = "Bad", ["Enabled"] = 1, ["SortOrder"] = 0, ["RowVersion"] = 1 } },
             _ => Array.Empty<object>() }) });
-        var failed = ServiceSettingsRestorer.Apply(l.Db, bad, migrations!, "synthetic", SsNow, dryRun: false);
+        var failed = ServiceSettingsRestorer.Apply(l.Db, bad, "synthetic", SsNow, dryRun: false);
         Check(failed.Stage == "failed" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "C名" && NoLeak(l, failed.Stage), "途中で失敗したら全体を取り消す（先に書いた共通設定も戻らず元のまま）");
+        // 古い版で取った保管（あとから増えた表・列が無い）を、migrationのあとに戻す：表が無ければ今のまま、列が無ければ既定。
+        var legacyNode = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject();
+        var legacyTables = legacyNode["tables"]!.AsObject();
+        legacyTables.Remove("CheckinItemPresets"); legacyTables.Remove("EventPresetSections");
+        foreach (var row in legacyTables["ServiceSettings"]!.AsArray()) row!.AsObject().Remove("DailyDigestMinuteJst");
+        foreach (var row in legacyTables["SiteThemePreferences"]!.AsArray()) { row!.AsObject().Remove("CustomCss"); row!.AsObject().Remove("CustomCssEnabled"); }
+        var legacy = System.Text.Encoding.UTF8.GetBytes(legacyNode.ToJsonString());
+        Exec(l.Db, "UPDATE \"ServiceSettings\" SET \"DailyDigestMinuteJst\"=30");
+        Exec(l.Db, "UPDATE \"CheckinItemPresets\" SET \"Text\"='今の項目' WHERE \"Id\"='c1'");
+        Exec(l.Db, "UPDATE \"EventPresetSections\" SET \"Body\"='{\"now\":1}' WHERE \"Section\"='Phase'");
+        var legacyDry = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: true);
+        Check(legacyDry.Stage == "ok", "古い版の保管（表・列が足りない）でも試算できる。実際：" + legacyDry.Stage);
+        Check(legacyDry.Kept is { Count: 2 } && legacyDry.Kept.Any(k => k.Contains("チェックイン項目", StringComparison.Ordinal)) && legacyDry.Kept.Any(k => k.Contains("イベントの雛形", StringComparison.Ordinal)), "試算で、保管に無く今のまま残る項目が分かる。実際：" + string.Join(",", legacyDry.Kept ?? []));
+        Check(ServiceSettingsRestorer.Apply(l.Db, content!, "synthetic", SsNow, dryRun: true).Kept is { Count: 0 }, "保管に全部ある場合は、今のまま残る項目は無い");
+        var legacyDone = ServiceSettingsRestorer.Apply(l.Db, legacy, "synthetic", SsNow, dryRun: false);
+        Check(legacyDone.Stage == "ok" && Q(l, "SELECT \"Name\" FROM \"ServiceSettings\"") == "A名", "古い版の保管でも、ある表は戻る");
+        Check(Scalar(l.Db, "SELECT \"DailyDigestMinuteJst\" FROM \"ServiceSettings\"") == 0, "古い保管に無い列は、その時点では既定（ダイジェストの分は0）へ戻る");
+        Check(Q(l, "SELECT \"Text\" FROM \"CheckinItemPresets\" WHERE \"Id\"='c1'") == "今の項目" && Q(l, "SELECT \"Body\" FROM \"EventPresetSections\" WHERE \"Section\"='Phase'") == "{\"now\":1}",
+            "古い保管に無い表（チェックイン項目・雛形の節）は、今のまま残る");
+        var noBase = System.Text.Encoding.UTF8.GetBytes(Mutate2(n => n["tables"]!.AsObject().Remove("ServiceSettings")));
+        Check(ServiceSettingsRestorer.Apply(l.Db, noBase, "synthetic", SsNow, dryRun: true).Stage == "schema", "共通設定の無い保管は戻さない（schema）");
+        string Mutate2(Action<System.Text.Json.Nodes.JsonObject> f) { var n = System.Text.Json.Nodes.JsonNode.Parse(content!)!.AsObject(); f(n); return n.ToJsonString(); }
         // 改ざん（チェックサム）
         var dir = Path.Combine(l.Bk, snap.Name!); File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"schema\":1,\"tables\":{}}");
         Check(ServiceSettingsRestorer.Load(l.Bk, id).Stage == "checksum", "中身が書き換わった保管は戻せない（checksum）");

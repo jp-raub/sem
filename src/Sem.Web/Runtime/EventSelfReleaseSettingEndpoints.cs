@@ -88,10 +88,12 @@ public sealed class EventSelfReleaseSettingService(ApplicationDbContext db, Time
         var rows = await db.SessionEvents.Where(x => x.Id == eventId && x.SelfReleaseAllowed == current)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.SelfReleaseAllowed, allowed), ct);
         if (rows != 1) throw new Abort(new(EventSelfReleaseSettingStatus.Failed));
+        var stateBefore = AuditState.Build(("本人による登録の取り消し", Label(current)));
+        var stateAfter = AuditState.Build(("本人による登録の取り消し", Label(allowed)));
         db.Audits.Add(new Audit
         {
             ActorId = s.UserId, Action = AuditAction, EntityId = eventId, At = clock.GetUtcNow().ToUnixTimeSeconds(),
-            Detail = "本人による登録の取り消し：" + Label(current) + " → " + Label(allowed)
+            Detail = "本人による登録の取り消し：" + Label(current) + " → " + Label(allowed), BeforeState = stateBefore, AfterState = stateAfter
         });
         if (await db.SaveChangesAsync(ct) != 1) throw new Abort(new(EventSelfReleaseSettingStatus.Failed));
         return new(EventSelfReleaseSettingStatus.Ok, allowed, Changed: true);
