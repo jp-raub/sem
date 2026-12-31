@@ -19,4 +19,8 @@ public sealed class PasskeyDeletionProof
     public long ExpiresAt { get; set; }
     public long? VerifiedAt { get; set; }
     public long? ConsumedAt { get; set; }
+    // メールのリンクでの確認（QNT16・18）。リンクのトークンはハッシュだけを保存する。確認済みでなければ削除を完了できない。いずれもNULL可（既存の行は未確認のまま＝期限切れで消える）。
+    public string? EmailTokenHash { get; set; }
+    public long? EmailSentAt { get; set; }
+    public long? EmailConfirmedAt { get; set; }
 }

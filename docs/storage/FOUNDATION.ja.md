@@ -396,6 +396,14 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 
 ## 日時・会場の変更通知の送信待ち（migration `AddEventChangeNotices`）
 
+### パスキー削除のメール確認・アカウント削除の完了メール（migration `AddAccountMailSchema`）
+
+有効migrationは**81件**（直前は `AddNoticeDeliveries`）。
+- `PasskeyDeletionProofs` へNULL可の列3つを足す：`EmailTokenHash`（確認リンクのトークンのハッシュ。最大64字）・`EmailSentAt`・`EmailConfirmedAt`。既存の行は変わらず、新しい列はNULL（未確認。証明の期限で消える）。
+- 新しい表 `AccountDeletionMails` を足す：アカウント削除の完了メール（QNT21）の一時保存。アカウントの削除でメールアドレスが消えるため、承認の時点で宛先と表示名を暗号化して持ち、削除後に送る。主キー `RequestId`（削除の申請のId）、`ProtectedPayload`（暗号化した宛先・表示名。空にできない）、`Status`・`Attempts`・`Due`・`Expires`・`Claim`・`LeaseUntil`・`SentAt`・`Error`。ユーザーへのFKは持たない（削除済みの利用者を指すため）。
+- 暗号化は、既存のデータ保護の鍵（`Authentication.KeysDirectory` のキーリング。業務メールの `BusinessNotifications` と同じ）を、用途の名前だけ新しくして使う。**鍵・設定の追加は要らない**。送信に成功したら、または `Expires`（作成から7日）を過ぎたら、行ごと消す。復元後は未送信を取り消す（`BackupRestorer`）。
+- この変更は表と列を足すだけで、動作は変えない（動作は後続のPRで足す）。
+
 ### 受信箱の通知の配信キュー（migration `AddNoticeDeliveries`）
 
 - 新しい表 `NoticeDeliveries` を足すだけ（既存の表・列・データは変えない。最初は空）。受信箱の通知（`Messages`）のId×経路（Mail／Push）で1行。管理者向けの `AdminNotificationDeliveries` を、種類を限定せず一般化したもの。

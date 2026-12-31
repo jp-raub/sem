@@ -992,6 +992,19 @@
       "authSafe": true,
       "sha256": "aa634b7e8037b0e29c71c98c78059e611df08eaeaeaad8cab70efb608e76d1d1",
       "note": "表 NoticeDeliveries（受信箱の通知のメール・Push配信キュー。AdminNotificationDeliveries の一般版）の追加だけ。FK AspNetUsers は Restrict。既存の表・列・データは変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261230235318_AddAccountMailSchema",
+      "class": "manual",
+      "kinds": [
+        "add-nullable-column",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "31831e31d0f562e4b9902d3c877251657e981e09b8cbc7a91634793ac1eca5b4",
+      "note": "PasskeyDeletionProofs へNULL可の列3つ（確認リンクのトークンのハッシュ・送信時刻・確認時刻）を足し、表 AccountDeletionMails（アカウント削除の完了メールの一時保存。ユーザーへのFKなし）を追加するだけ。認証表（AspNetUsers など）は変えない。区分は前例どおり manual"
     }
   ]
 }
