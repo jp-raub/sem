@@ -120,14 +120,14 @@ public static class BusinessMailComposer
     /// <summary>既定文面（<paramref name="template"/>＝null）または渡された編集文面をレンダラー（T30）で展開する。展開できなければ既定文面→現行の直書き文面へ安全側に倒す（送信は止めない）。</summary>
     public static OutgoingEmail Compose(string notificationId, string kind, BusinessMailOutbox.Payload p, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
-        if (p.Extra is { Length: > 0 }) return ComposeMixed(notificationId, p, LeaderLine(kind, p)); // 種類の違う通知を1通にまとめたもの：どちらにも当てはまる件名・書き出しにする
+        if (p.Extra is { Length: > 0 }) return ComposeMixed(notificationId, p, LeaderLine(kind, p), template, common); // 種類の違う通知を1通にまとめたもの：どちらにも当てはまる件名・書き出しにする
         var (id, values) = MailTemplateValues.ForBusiness(kind, p); // 種別と代理の印の組が合わなければ ArgumentException（現行どおり）
         var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
     }
 
     /// <summary>1通にまとめた先頭の通知（残した行）の要点の1行。登録・解除は曲とパートを添える。</summary>
-    internal static string LeaderLine(string kind, BusinessMailOutbox.Payload p)
+    public static string LeaderLine(string kind, BusinessMailOutbox.Payload p)
     {
         var head = kind == BusinessMailOutbox.Release ? "演奏登録を解除しました" : "演奏登録を受け付けました";
         var line = p.Songs is { Length: > 0 } ? head + "：" + string.Join(" / ", p.Songs) : head;
@@ -138,7 +138,15 @@ public static class BusinessMailComposer
     /// 種類の違う通知（登録・解除・観覧の確定・取り消し・キャンセル待ち・取り消し申請の受付）を1通にまとめたメール（QNT32〜35）。どれか1つの種類の件名だと他に気づきにくいので、
     /// 「申し込み内容の変更のお知らせ」と、どちらにも当てはまる書き出しにし、本文で1件ずつ並べる（残した1通の要点＋<see cref="BusinessMailOutbox.Payload.Extra"/>）。固定文でテンプレート編集の対象外。
     /// </summary>
-    internal static OutgoingEmail ComposeMixed(string notificationId, BusinessMailOutbox.Payload p, string leaderLine)
+    internal static OutgoingEmail ComposeMixed(string notificationId, BusinessMailOutbox.Payload p, string leaderLine, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
+    {
+        var (id, values) = MailTemplateValues.ForItem("", p, leaderLine); // 件名と前後の文だけ編集できる（QNT42）。変更の内容の並びはシステムが入れる
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeMixedLegacy(notificationId, p, leaderLine); return (l.Subject, l.TextBody); }, common);
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
+    }
+
+    /// <summary>1通にまとめたメールの現行の直書き文面（退避先・既定文面の同一出力の基準）。</summary>
+    public static OutgoingEmail ComposeMixedLegacy(string notificationId, BusinessMailOutbox.Payload p, string leaderLine)
     {
         var body = new StringBuilder();
         body.Append("SEM（Session Event Manager）です。\n\n次のイベントの申し込み内容に、次の変更がありました。\n\nイベント：").Append(p.Title).Append('\n');
