@@ -142,7 +142,7 @@ assert 'AccountPasskeyEndpoints.SessionAsync' in recovery_endpoints and 'JsonPos
 assert 'Request.Host' not in recovery_service and 'Request.Host' not in recovery_endpoints and 'settings.PublicOrigin' in recovery_service  # リンクは設定済みOriginだけ
 assert 'BeginTransaction(deferred: false)' in recovery_service and 'passkey-recovery-email:' in recovery_service and 'passkey-recovery-original:' in recovery_service  # 開始は1つのIMMEDIATEトランザクション・トークンは用途付きハッシュ
 assert 'u.IsAdmin' in recovery_service and '!u.Bootstrap' in recovery_service and 'x.Bootstrap' in recovery_service and 'targetId == adminId' in recovery_service  # 呼び出し者は全体管理者・対象は特権アカウント（Bootstrap）と自分自身を除く
-assert 'PasskeyRecoveryMails' not in recovery_service and 'db.Audits' not in recovery_service and 'Audits.Add' not in recovery_service.replace('PasskeyRecoveryAudits.Add','')  # 送信workerは使わず直接送信・汎用Auditsには書かない
+assert 'PasskeyRecoveryMails' not in recovery_service and recovery_service.replace('PasskeyRecoveryAudits.Add','').count('Audits.Add')==1 and 'Action = CancelledAuditAction' in recovery_service and 'PasskeyRecoveryCancelled' in recovery_service  # 送信workerは使わず直接送信・汎用Auditsへ書くのは取消の1行だけ（QRQ20。復旧用の監査表のCHECKは変えない）
 assert 'PasskeyRecoveryAudits.Add' in recovery_service and 'RecoveryStarted' in recovery_service and 'RecoveryMailResent' in recovery_service  # 監査は復旧専用テーブルへ同じトランザクションで
 assert 'IPasskeyReauthentication' in recovery_service and 'PasskeySignInAsync' not in recovery_service and 'UserVerified' in recovery_service  # 暗号検証は標準Identityの境界・UV必須
 assert 'UserPasskeys' in recovery_service and 'PasskeyAdditions' in recovery_service and 'PasskeyDeletionProofs' in recovery_service and 'EmailChangeOperations' in recovery_service and 'PushDevices' in recovery_service  # 開始時の失効
@@ -733,7 +733,7 @@ assert not _re3.search(r'\.Email\b|\.UserName\b|\bEmail\s*=|DisplayName', en_cod
 for source_file in web.rglob('*.cs'):
     if any(part in ('bin','obj') for part in source_file.parts): continue
     text=source_file.read_text()
-    if source_file.name not in ('EventEntryService.cs','EventReleaseService.cs','EventWaitlistService.cs'):
+    if source_file.name not in ('EventEntryService.cs','EventEntryService.ProxySpectate.cs','EventReleaseService.cs','EventWaitlistService.cs'):
         assert not _re3.search(r'AssignedUserId\s*=(?!=)|SetProperty\([^)]*AssignedUserId',text), source_file  # SongParts.AssignedUserIdを書く経路は演奏登録（EventEntryService）だけ
         assert '"reg:"' not in text and 'RegistrationOperations.Add' not in text and not _re3.search(r'EventSpectators\s*\.\s*(Add|AddRange|Remove|RemoveRange|ExecuteDelete|ExecuteDeleteAsync|ExecuteUpdate|ExecuteUpdateAsync)\b',text), source_file
         assert not _re3.search(r'SongParts\s*\.[^;]*ExecuteUpdate',text), source_file  # 枠の更新は演奏登録だけ
@@ -1111,7 +1111,7 @@ assert 'history.' not in rq_ui and 'location.href' not in rq_ui and "location.ha
 assert 'innerHTML' not in rq_ui and 'insertAdjacentHTML' not in rq_ui and 'outerHTML' not in rq_ui and 'innerText' not in rq_ui and 'eval(' not in rq_ui and 'new Function' not in rq_ui and 'document.write' not in rq_ui  # DOMは文字として組み立てる（HTMLを実行しない）
 assert 'input.value=m.secret.url' in rq_ui and rq_ui.count("setAttribute('value'")==0 and "rqEl('input',{readonly:'',id:'checkin-link'" in rq_ui  # URLは入力欄の value プロパティだけ（DOM属性へ残さない）
 assert "RQ_URL=/^https?:\\/\\/[^\\s#]+\\/#\\/checkin\\?token=[A-Za-z0-9_-]{43}$/" in rq_ui and "startsWith('<svg ')" in rq_ui and '<script|<foreignObject|<image|<use|<style' in rq_ui and "'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)" in rq_ui and rq_ui.count('img.src=m.secret.img')==1  # SVGを再検査して data:image/svg+xml の <img> として表示する（文書へ埋め込まない）
-assert "v.selfState!=='performer'&&v.selfState!=='spectator'" in rq_ui and 'r.status===404){ctx.state=null;ctx.hidden=true' in rq_ui and 'ctx.editing' in rq_ui and 'overviewSave.busy' in rq_ui and 'rqMount(v,options,editingOverview)' in view  # 参加者だけ・404は出さない・編集modeでは押せない
+assert "v.selfState!=='performer'&&v.selfState!=='spectator'" in rq_ui and 'r.status===404){ctx.state=null;ctx.img=null;ctx.hidden=true' in rq_ui and 'ctx.editing' in rq_ui and 'overviewSave.busy' in rq_ui and 'rqMount(v,options,editingOverview)' in view  # 参加者だけ・404は出さない・編集modeでは押せない
 assert 'if(rqModal!==m||rq!==m.ctx||m.busy||m.dead||m.loading||m.unknown)return;' in rq_ui and 'm.busy=true;rqFill(m);' in rq_ui and 'rqVerify(m,' in rq_ui and 'Date.now()-rq.at>30000' in rq_ui  # 二重送信防止・結果不明は再取得で確かめてから再開・状態の取り直しは30秒以上あけてから
 assert "return{state:{issued:b.issued,version:b.version,expiresAt:b.expiresAt,expired:b.expired,displayable:b.displayable,reception:b.reception},secret:" in rq_ui and 'ctx.state=r.state' in rq_ui and 'ctx.secret' not in rq_ui and 'rq.secret' not in rq_ui  # 状態表示用に保持する値（rq）へトークン・URL・SVGを含めない（秘密はモーダルのmだけ）
 assert "window.addEventListener('pagehide',()=>rqReset())" in view and 'rqReset();' in view.split(' function commentActor(actor){',1)[1].split('}',1)[0] and 'closeCheckinQr(true)' in adapter and 'window.SemEventView.checkinQrSubmit()' in adapter and 'window.SemEventView.closeCheckinQr();delete dialog.dataset.checkinQr' in adapter  # 画面を離れる・利用者が変わる・ログアウトで破棄し、dialogの閉じる／確認ボタンを接続する

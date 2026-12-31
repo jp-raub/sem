@@ -406,16 +406,33 @@ public sealed class PasskeyRecoveryService(
     /// <summary>
     /// 全体管理者がPendingの管理者起点の復旧を取り消す。<b>取り消しても失効済みの旧キーは戻らず、アカウントは停止のまま</b>
     /// （再有効化は本人の復旧完了だけ。管理者は取消後に再開始できる）。トークンは消す。
-    /// 取消の監査行は書かない（<c>PasskeyRecoveryAudits.Action</c>のCHECKに取消が無く、migrationを作らない方針のため。復旧行の状態が記録になる）。
+    /// 取消は操作の履歴（<c>Audits</c>）へ <c>PasskeyRecoveryCancelled</c> として、取消の更新と同じトランザクションで1行書く（QRQ20＝A。migrationなし。<c>PasskeyRecoveryAudits.Action</c>のCHECKには足さない）。
+    /// 行にはパスキー・トークン・メール・復旧の理由を入れず、対象の利用者IDと復旧の操作IDだけを持つ。
     /// </summary>
     public async Task<RecoveryStatus> CancelAsync(AccountPasskeySession s, string operationId, CancellationToken ct)
     {
         if (!await IsAdminAsync(s, ct)) return RecoveryStatus.Forbidden;
-        var changed = await db.PasskeyRecoveryOperations.Where(o => o.Id == operationId && o.RecoveryMode == "Administrator" && o.Status == "Pending")
-            .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, "Cancelled").SetProperty(o => o.TokenHash, (string?)null).SetProperty(o => o.GrantHash, (string?)null)
-                .SetProperty(o => o.CreationChallengeHash, (string?)null).SetProperty(o => o.RowVersion, o => o.RowVersion + 1), ct);
-        return changed == 1 ? RecoveryStatus.Ok : RecoveryStatus.NotFound;
+        return await WriteAsync(async () =>
+        {
+            var target = await db.PasskeyRecoveryOperations.AsNoTracking()
+                .Where(o => o.Id == operationId && o.RecoveryMode == "Administrator" && o.Status == "Pending").Select(o => o.UserId).FirstOrDefaultAsync(ct);
+            if (target is null) return (RecoveryStatus.NotFound, false);
+            var changed = await db.PasskeyRecoveryOperations.Where(o => o.Id == operationId && o.RecoveryMode == "Administrator" && o.Status == "Pending")
+                .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, "Cancelled").SetProperty(o => o.TokenHash, (string?)null).SetProperty(o => o.GrantHash, (string?)null)
+                    .SetProperty(o => o.CreationChallengeHash, (string?)null).SetProperty(o => o.RowVersion, o => o.RowVersion + 1), ct);
+            if (changed != 1) return (RecoveryStatus.NotFound, false);
+            db.Audits.Add(new Audit
+            {
+                ActorId = s.UserId, Action = CancelledAuditAction, EntityId = "recovery:" + operationId, At = clock.GetUtcNow().ToUnixTimeSeconds(),
+                Detail = "パスキー復旧の取り消し（対象：" + target + "。取り消してもアカウントは停止のまま）"
+            });
+            await db.SaveChangesAsync(ct);
+            return (RecoveryStatus.Ok, true);
+        }, ct);
     }
+
+    /// <summary>操作の履歴（Audits）へ書く取消の操作名。Sem.Web の OperationHistoryCatalog が表示名を持つ。</summary>
+    public const string CancelledAuditAction = "PasskeyRecoveryCancelled";
 
     // ---- メール ----------------------------------------------------------------------------
 

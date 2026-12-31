@@ -188,6 +188,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  await closeQr(); g0 = getsNow();
  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await waitUntil(() => detailGets > d0, '詳細の再取得（表示の復帰）', 20000); await sleep(400);
  check(detailGets === d0 + 1 && getsNow() === g0 && await page.locator('#my-checkin-qr').count() === 1 && await page.locator('#checkin-link').count() === 0, '閉じた後の再取得は詳細だけ。30秒以内は状態を取り直さず、リンクはDOMに残らない');
+ check(await page.evaluate(() => { const i = document.querySelector('#my-checkin-qr-image'); return !!i && i.closest('#checkin-self') !== null && i.src.startsWith('data:image/svg+xml') && i.alt.includes('QR') && !!document.querySelector('#checkin-self').textContent.includes('受付担当者にこのQRを見せてください'); }), 'タブを開くだけで、自分の受付QRの画像が直接見える（モーダルを開かなくてよい。リンク文字列は出さない）');
 
  // ---- 6 再発行：確認→キャンセルでは送らない→確認で1回だけ（二重クリック）→旧リンク無効 ----
  await openQr(); p0 = postsNow();
