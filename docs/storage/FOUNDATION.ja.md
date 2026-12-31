@@ -439,3 +439,12 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 主キー `Id`。`EventId`（`SessionEvents`）・`UserId`（`AspNetUsers`）・`OperationId`（NULL可。`RegistrationOperations`）はいずれもFK・Restrict。`Kind` は CHECK（SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested）。宛先・イベント名は `ProtectedPayload`（Data Protection）にだけ置く。
 - この変更は表を足すだけで、動作は変えない。積む・まとめる・送る処理は後続のPR（migrationなし）。イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
+
+### 兼務の例外の申請（migration `AddCombinedPartRequests`）
+
+有効migrationは**84件**（直前は `AddRegistrationMailItems`）。**表 `PartExceptionRequests` の追加**と、判断の記録 `ApprovalRecords` の `Kind` のCHECKへ `PartException` を足すことだけ（列・行・索引は変えない。SQLiteのため `ApprovalRecords` は作り直しになる）。決定はQRQ19＝B（要件F06）。
+
+- 同じ曲で通常の組み合わせを超えるパート1つを、本人が理由を書いて申請し、管理者が承認したときに登録する。形は `SelfReleaseRequests` と同じ（確認待ちは本人×イベント×枠で1件まで、理由は判断・取り下げで消去）。
+- 主キー `Id`（`per-`＋32桁）。`EventId`・`UserId` はFK・Restrict。`SlotId` はFKなし（曲・枠が後で消えても申請の記録は残す）。
+- イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。アカウント削除では本人の行を消す（`AccountErasure`）。認証表は変えない。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。`ApprovalRecords` の行の保持を含む）、`scripts/storage-source-checks.py`。

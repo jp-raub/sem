@@ -150,3 +150,16 @@ POSTのみ・クエリ文字列は400・`Cache-Control: no-store`・`JsonPostBou
 - 設計書との差：①設計書は「直近N件（既定3件）」と「5件まで」が併記されている→**3件**に統一。②`byName` は積込み時固定ではなく現在の表示名。③設計書の「管理者名が他の画面で既に公開されているか」（3.3 4.）は未確認のまま（メールでは設計どおり名前を出している）。
 - 検査：`Sem.EventEntry.Checks`（`ProxyAnswersChecks` の「本人への表示」）で、本人の詳細にだけ出る・種別／日時／表示名の3項目だけ・理由／操作者ID／回答値／メールを含まない・操作した管理者・担当管理者・別の利用者には出ない・`changed=0` と本人自身の操作は出ない、を確認。`Sem.EventDetail.Checks`・`QuestionReadChecks`・`EntryChecks` の末尾項目の検査を更新。登録（`Register`）・解除（`Release`）由来の表示は同じクエリ・同じ写像だが、専用の自動検査は未追加。
 - 未実施：CI、実機、実メール、人の受入、集中ブラウザー検査（`SEM_FOCUSED_*`。代理の専用stepはUI（PR⑥〜⑧）で追加予定）。
+
+## 本人による兼務の例外の申請（QRQ19・F06）
+
+本人が理由を書いて申請し、担当管理者（または全体管理者）が承認したときに登録する。migration `AddCombinedPartRequests`。
+
+- API：`POST /api/ui/events/{id}/part-exception-requests`（`{operationId, phaseId, slotId, reason}`）、`GET` 同（管理者は全件・理由つき、参加者は自分の分だけ）、`POST …/{requestId}/cancel`（`{}`）、`POST …/{requestId}/decision`（`{approve[, reason]}`）。
+- 申請できるのは、受付中のフェーズで、追加する枠が空いていて、通常の登録では兼務の制限で断られる場合だけ（それ以外は409 `notNeeded`／`slotUnavailable`／`pickLimit` 等）。1申請＝1枠。
+- 申請中は枠を確保しない（QEX1の回答待ち。おすすめのAで実装）。承認のときにフェーズ・曲数・人数・空きを判定し直し、外すのは兼務の判定だけ。満たさなければ409で、申請は確認待ちのまま残る（却下・取り下げはできる）。
+- 管理者は自分の申請を承認も却下もできない（409 `selfDecision`。QEX2の回答待ち。取り消し申請と同じ扱い）。
+- 通知：申請→担当管理者と全体管理者へ「承認が必要な項目がある」。承認→本人への登録の確定の通知（受信箱・Push・メール）を1回だけ。却下→本人の受信箱。
+- 監査：承認は代理登録と同じ記録（「空き→登録（兼務の例外）」、理由は固定文）。申請・判断の理由は承認の履歴（`ApprovalRecords`）にだけ残し、申請の行からは消す。
+- 画面：イベントの登録欄（制限で断られたあと、1つだけ選んでいるときに「理由を書いて兼務を申請」）、同じ欄の「兼務の例外の申請」、承認待ちボックス（`#/admin/approvals/partException/<id>`）。
+- 検査：`Sem.EventEntry.Checks`（`PartExceptionChecks`）、`SEM_FOCUSED_SELF_RELEASE` のブラウザー検査の「3y」。

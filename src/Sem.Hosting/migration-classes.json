@@ -1028,6 +1028,21 @@
       "authSafe": true,
       "sha256": "f24445f639b11d662dbb4dfe4a01719f41b63a89ab46ea4de8da34c6141da18b",
       "note": "表 RegistrationMailItems（登録・解除メールの集約に載せる観覧・取り消し申請の受付の送信待ち）の追加だけ。FK は SessionEvents・AspNetUsers・RegistrationOperations（NULL可）で Restrict。BusinessNotifications は変えない。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261231193406_AddCombinedPartRequests",
+      "class": "manual",
+      "kinds": [
+        "check-widen-rebuild",
+        "create-index",
+        "create-table"
+      ],
+      "rebuildTables": [
+        "ApprovalRecords"
+      ],
+      "authSafe": true,
+      "sha256": "84e03a09b8e49fd25f06d2c4cfa85beea5e075261efa62b95d879b349535162b",
+      "note": "表 PartExceptionRequests（兼務の例外の申請）の追加と、ApprovalRecords の Kind のCHECKへ PartException を足す（SQLiteのため表の作り直し。列・行・索引は変えない）。FK は SessionEvents・AspNetUsers で Restrict。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

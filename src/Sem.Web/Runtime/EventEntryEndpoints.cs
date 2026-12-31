@@ -25,7 +25,7 @@ public sealed class EventEntryOptions
 /// 対象イベントはURLのIDで、不明・Hidden非管理者は区別せず同じ本文の404。入力検査（400）より先に権限を確認する。
 /// 応答には名前・メールを含めない（行別の結果と集計値だけ）。エラーは固定語のcodeだけで、入力値・例外本文・SQLは返さずログにも出さない。
 /// </summary>
-public static class EventEntryEndpoints
+public static partial class EventEntryEndpoints
 {
     public const string Policy = "sem-event-entry";
     public const int BodyLimit = 320 * 1024; // 回答（最大50件×2000文字＝約300KB）とコメントを同じ要求で受けるため（PR①は16KiB）
@@ -147,6 +147,7 @@ public static class EventEntryEndpoints
             try { await SelfReleaseRequestAction(c, id, requestId, "decision"); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
         }).RequireRateLimiting(Policy);
+        AddPartExceptionRoutes(app); // 兼務の例外の申請・取り下げ・判断・一覧
     }
 
     static Task Error(HttpContext c, int status, string message) => JsonPostBoundary.WriteError(c, status, message);

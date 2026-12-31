@@ -4056,7 +4056,7 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         {
                             t.HasCheckConstraint("CK_ApprovalRecord_At", "\"RequestedAt\">0 AND \"DecidedAt\">=\"RequestedAt\"");
 
-                            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease')");
+                            t.HasCheckConstraint("CK_ApprovalRecord_Kind", "\"Kind\" IN ('AccountDeletion','AccountRecovery','InvitationRequest','SelfRelease','PartException')");
 
                             t.HasCheckConstraint("CK_ApprovalRecord_Result", "\"Result\" IN ('Approved','Rejected')");
 
@@ -4634,6 +4634,67 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                             t.HasCheckConstraint("CK_NoticeDelivery_Status", "\"Status\" IN ('Pending','Sending','Sent','Cancelled','Failed')");
 
                             t.HasCheckConstraint("CK_NoticeDelivery_Times", "\"Due\">=0 AND \"Expires\">0");
+                        });
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.PartExceptionRequest", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DecidedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecidedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SlotId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("EventId", "Status");
+
+                    b.HasIndex("EventId", "UserId", "SlotId")
+                        .IsUnique()
+                        .HasFilter("\"Status\"='Pending'");
+
+                    b.ToTable("PartExceptionRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PartExceptionRequest_At", "\"CreatedAt\">0 AND length(\"SlotId\")>0");
+
+                            t.HasCheckConstraint("CK_PartExceptionRequest_Reason", "(\"Status\"='Pending' AND \"DecidedAt\" IS NULL AND \"DecidedBy\" IS NULL AND length(\"Reason\") BETWEEN 3 AND 500) OR (\"Status\"<>'Pending' AND \"DecidedAt\" IS NOT NULL AND \"Reason\"='')");
+
+                            t.HasCheckConstraint("CK_PartExceptionRequest_Status", "\"Status\" IN ('Pending','Approved','Rejected','Cancelled')");
                         });
                 });
 
@@ -6529,6 +6590,21 @@ namespace Sem.Web.Data.Migrations.DataMigrations
 
             modelBuilder.Entity("Sem.Web.Runtime.NoticeDelivery", b =>
                 {
+                    b.HasOne("Sem.Web.Data.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Sem.Web.Runtime.PartExceptionRequest", b =>
+                {
+                    b.HasOne("Sem.Web.Core.SessionEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Sem.Web.Data.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")

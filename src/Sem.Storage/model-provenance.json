@@ -331,10 +331,11 @@
         "ApprovalRecord",
         "AccountDeletionMail",
         "EventPhaseNotice",
-        "RegistrationMailItem"
+        "RegistrationMailItem",
+        "PartExceptionRequest"
       ],
       "output": "Models/Runtime/Models.cs",
-      "outputSha256": "b16f4c57e50a0b911271ca06fac57e520b3461ab07b8ac87aace546441fe5f20"
+      "outputSha256": "160221f3cf66228b36c8171705a5473668828acde1f176b7124860fa043b9c71"
     },
     {
       "source": "Runtime/PasskeyDeletionProof.cs",
@@ -363,7 +364,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "af733736bd9775bf1f657ba5dbe3d4f5afe00588fda34f155de2c849710280a1"
+      "sha256": "6baa45fa9fa2fa85b09da28f985a96f8d1f18c3290603bb4b75b9100a7a67e8c"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -868,7 +869,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "00b8b1666f80eb6da5855c1f1d64573ba6562b5d4c75d18b357e9bdb97a8ffde"
+      "sha256": "fcbf4051286573633cb94ad4454e936a9f26faf6906c4699e66fd7d8daa70a39"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1214,6 +1215,16 @@
       "path": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
       "source": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
       "sha256": "9538f9515aa24a399e86c5a66305877f7fd336d4b2f4eff32c28f0950b9567e8"
+    },
+    {
+      "path": "Data/Migrations/20261231193406_AddCombinedPartRequests.cs",
+      "source": "Data/Migrations/20261231193406_AddCombinedPartRequests.cs",
+      "sha256": "84e03a09b8e49fd25f06d2c4cfa85beea5e075261efa62b95d879b349535162b"
+    },
+    {
+      "path": "Data/Migrations/20261231193406_AddCombinedPartRequests.Designer.cs",
+      "source": "Data/Migrations/20261231193406_AddCombinedPartRequests.Designer.cs",
+      "sha256": "83521442cb48f0fb3ba18382bc234ffa3d60584fd9cc627b3cf852f7c96a9c63"
     }
   ],
   "migrationIds": [
@@ -1299,7 +1310,8 @@
     "20261230180916_AddNoticeDeliveries",
     "20261230235318_AddAccountMailSchema",
     "20261231031224_AddEventPhaseNotices",
-    "20261231063548_AddRegistrationMailItems"
+    "20261231063548_AddRegistrationMailItems",
+    "20261231193406_AddCombinedPartRequests"
   ],
   "postBaselineChanges": [
     {
@@ -1811,6 +1823,19 @@
       "reason": "登録・解除メールの集約（QNT32〜35）で、観覧の確定・キャンセル待ち・観覧の取り消し・参加の取り消し申請の受付を1通にまとめるため。BusinessNotifications は主キーが操作記録の1:1で操作記録のない取り消し申請の受付を載せられないので、新しい送信待ちの表 RegistrationMailItems を足す。既存の表・列・行は変えず、動作も変えない（積む・まとめる・送る処理は後続のPR）。",
       "added": [
         "表 RegistrationMailItems（Id が主キー、EventId→SessionEvents／UserId→AspNetUsers／OperationId〔NULL可〕→RegistrationOperations はいずれもFK〔Restrict〕、Kind〔CHECK SpectatorConfirmed/SpectatorWaiting/SpectatorReleased/ReleaseRequested〕、CreatedAt、ProtectedPayload、Due、Status〔CHECK〕、Attempts〔CHECK 0〜5〕、Claim／LeaseUntil〔CHECK〕、SentAt〔CHECK〕、Error。索引 (Status,Due)・(EventId,UserId,Status)・OperationId・UserId）"
+      ],
+      "changedModelFiles": [
+        "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231193406_AddCombinedPartRequests",
+      "reason": "同じ曲で通常の組み合わせを超えるパートを、本人が理由を書いて申請し、管理者が承認できるようにするため（F06・QRQ19）。申請を置く表 PartExceptionRequests を足し、判断の記録 ApprovalRecords の Kind のCHECKに PartException を足す。既存の表の列・行は変えない。",
+      "added": [
+        "表 PartExceptionRequests（Id が主キー、EventId→SessionEvents／UserId→AspNetUsers はFK〔Restrict〕、SlotId、Reason〔CHECK 確認待ちは3〜500字・それ以外は空〕、Status〔CHECK Pending/Approved/Rejected/Cancelled〕、CreatedAt、DecidedAt、DecidedBy。索引 (EventId,Status)・確認待ちの (EventId,UserId,SlotId) 一意・UserId）",
+        "ApprovalRecords の CK_ApprovalRecord_Kind に PartException（拡大だけ）"
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",

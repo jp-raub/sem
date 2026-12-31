@@ -99,7 +99,7 @@ public static class EventSnapshotCatalog
         ["Audits"] = "監査は追記のみ", ["ApprovalRecords"] = "承認・否認の判断の履歴は追記のみ。戻すと判断の事実が消える",
         ["RegistrationOperations"] = Ops, ["CommentOperations"] = Ops, ["ProgressOperations"] = Ops, ["ShorteningOperations"] = Ops,
         ["EventQrOperations"] = Ops, ["ReceptionOperations"] = Ops, ["EventImportOperations"] = Ops,
-        ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
+        ["SelfReleaseRequests"] = "本人による取り消しの申請の記録。戻すと申請と実際の登録が食い違う", ["PartExceptionRequests"] = "兼務の例外の申請の記録。戻すと申請と実際の登録が食い違う", ["EventRollbackOperations"] = "ロールバックの操作記録。戻すと冪等キーと履歴が壊れる", ["EventRollbackAffectedUsers"] = "ロールバックの操作記録（影響を受けた人の一覧）。戻すと冪等キーと履歴が壊れる", // T57 PR③b
         ["EventReceptionStates"] = Reception, ["EventReceptions"] = Reception, ["EventParticipantQrs"] = Reception, ["EventQrReads"] = Reception,
         ["EventCheckinConfirmations"] = Reception, ["CheckinItemPresets"] = Site, // 受付時の本人の確認は当日の事実として残す。既定の項目はサービス設定のバックアップ側で戻す
         ["NoticeQuestionSets"] = "通知作成者の設問セット（イベントに属さない、利用者の作成物）。戻さない", ["NoticeQuestions"] = "通知作成者の設問セットの設問。戻さない", ["NoticeOperationQuestions"] = Sent, ["NoticeAnswers"] = "受け手の通知への回答（既に送った通知への本人の入力）。戻さない",

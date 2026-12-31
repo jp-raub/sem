@@ -3,7 +3,7 @@ using Sem.Authentication;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-/// <summary>承認待ちボックスの1件。<c>Kind</c> は <c>deletion</c>（アカウント削除）・<c>recovery</c>（履歴の引き継ぎ）・<c>invitation</c>（招待リンクの依頼）・<c>selfRelease</c>（本人による登録の取り消しの申請。全イベント分）。判断は各業務の既存APIで行う。</summary>
+/// <summary>承認待ちボックスの1件。<c>Kind</c> は <c>deletion</c>（アカウント削除）・<c>recovery</c>（履歴の引き継ぎ）・<c>invitation</c>（招待リンクの依頼）・<c>selfRelease</c>（本人による登録の取り消しの申請。全イベント分）・<c>partException</c>（兼務の例外の申請。全イベント分）。判断は各業務の既存APIで行う。</summary>
 public sealed record AdminApprovalItem(string Kind, string Id, string RequesterName, string Text, string RequestedAt, string? DeletedDisplayName, string? DeletedAt, bool? Eligible, int? Count, int? Days, string? EventId = null, string? EventTitle = null, string? What = null, bool? Own = null);
 
 /// <summary>
@@ -49,7 +49,16 @@ public static class AdminApprovalEndpoints
                                    join sg in db.Songs.AsNoTracking() on p.SongId equals sg.Id
                                    join pd in db.EventPartDefinitions.AsNoTracking() on p.PartDefinitionId equals pd.Id
                                    select new { p.Id, Label = sg.Title + "：" + pd.Name }).ToDictionaryAsync(x => x.Id, x => x.Label, StringComparer.Ordinal, c.RequestAborted);
+                var pe = await (from q in db.PartExceptionRequests.AsNoTracking()
+                                join u in db.Users.AsNoTracking() on q.UserId equals u.Id
+                                join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id
+                                where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me))
+                                orderby q.CreatedAt, q.Id
+                                select new { q.Id, q.EventId, e.Title, q.SlotId, q.Reason, q.CreatedAt, u.DisplayName, q.UserId }).Take(Max).ToListAsync(c.RequestAborted);
+                var peParts = await EventEntryService.PartLabelsAsync(db, pe.Select(x => x.SlotId).ToArray(), c.RequestAborted);
                 var items = new List<AdminApprovalItem>();
+                items.AddRange(pe.Select(x => new AdminApprovalItem("partException", x.Id, x.DisplayName, x.Reason, Iso(x.CreatedAt), null, null, null, null, null, x.EventId, x.Title,
+                    peParts.TryGetValue(x.SlotId, out var l) ? l.Song + "：" + l.Part : "演奏パート", x.UserId == me)));
                 items.AddRange(sr.Select(x => new AdminApprovalItem("selfRelease", x.Id, x.DisplayName, x.Reason, Iso(x.CreatedAt), null, null, null, null, null, x.EventId, x.Title,
                     x.Target == EventEntryService.SelfReleaseTargetSpectator ? "観覧の申込み" : parts.GetValueOrDefault(x.Target, "演奏パート"), x.UserId == me)));
                 items.AddRange(d.Value!.Select(x => new AdminApprovalItem("deletion", x.Id, x.DisplayName, x.Reason, x.RequestedAt, null, null, null, null, null)));
@@ -72,7 +81,8 @@ public static class AdminApprovalEndpoints
                 var n = (global ? Math.Min(await db.AccountDeletionRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
                     + (global ? Math.Min(await db.AccountRecoveryRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
                     + (global ? Math.Min(await db.InvitationRequests.AsNoTracking().CountAsync(q => q.Status == "Pending", c.RequestAborted), Max) : 0)
-                    + Math.Min(await (from q in db.SelfReleaseRequests.AsNoTracking() join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me)) select q.Id).CountAsync(c.RequestAborted), Max);
+                    + Math.Min(await (from q in db.SelfReleaseRequests.AsNoTracking() join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me)) select q.Id).CountAsync(c.RequestAborted), Max)
+                    + Math.Min(await (from q in db.PartExceptionRequests.AsNoTracking() join e in db.SessionEvents.AsNoTracking() on q.EventId equals e.Id where q.Status == "Pending" && (global || db.EventAdmins.Any(a => a.EventId == q.EventId && a.UserId == me)) select q.Id).CountAsync(c.RequestAborted), Max);
                 await c.Response.WriteAsJsonAsync(new { count = n }, c.RequestAborted);
             }, withBody: false, antiforgery: null, settings: null); }
             catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { }
