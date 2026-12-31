@@ -41,6 +41,8 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
    check(await page.locator('#admin-site-settings').isVisible()&&await page.locator('#admin-profile-questions').isHidden()&&await page.locator('#admin-site-theme').isHidden()&&await page.locator('#app h1').textContent()==='サイトの設定','項目のページは、その項目の区画だけを出す（見出しは項目名）');
    await page.evaluate(()=>location.hash='#/admin/common?f=ui');await page.waitForFunction(()=>document.querySelector('#admin-site-theme')&&!document.querySelector('#admin-site-theme').hidden&&document.querySelector('#admin-site-settings')?.hidden);check(await page.locator('#app h1').textContent()==='UIの設定','別の項目へ移ると、区画と見出しが切り替わる');
    await page.evaluate(()=>location.hash='#/admin/history?f=audit');await page.waitForFunction(()=>document.querySelector('#app h1')?.textContent==='監査履歴');check(await page.locator('#app h1').textContent()==='監査履歴'&&await page.locator('#scope-note').count()===0&&!/まだ接続していません/.test(await page.locator('#app').textContent()),'接続済みの項目は、未接続の案内を出さずに区画を出す');
+   check(await page.locator('#header-drawer a.menu-l3[href="#/admin/history?f=delivery"]').textContent()==='通知メール送信履歴','「履歴」の下の3つめの項目に「通知メール送信履歴」が出る（QRQ21）');
+   await page.evaluate(()=>location.hash='#/admin/history?f=delivery');await page.waitForFunction(()=>document.querySelector('#app h1')?.textContent==='通知メール送信履歴');check(await page.locator('#history-delivery').isVisible(),'押すと「通知メール送信履歴」の枠だけが出る（QRQ21）');
    await page.evaluate(()=>location.hash='#/account');await page.waitForFunction(()=>!document.querySelector('#header-drawer a[href="#/admin/mail"]'));check(await page.locator('#header-drawer a.menu-l3',{hasText:'サイトの設定'}).count()===0,'別ページでは第3階層を出さない');
   }
   await page.evaluate(()=>localStorage.setItem('sem.layout-mode','auto'));
@@ -58,7 +60,8 @@ module.exports=async function({page,context,reference,base,check,appearanceReady
  // サイドメニュー：表示設定は含む設定項目をサブメニューに出し、サービス管理は項目名を押して展開／折りたたみする（2026-12-30 指示）
  await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
  {const sub=()=>page.locator('#header-drawer a.menu-l2[data-target]').evaluateAll(a=>a.map(x=>x.textContent));
-  const names=await sub();check(['デザイン設定','ライトモード・ダークモード設定','配色設定','表の行の高さ'].every(n=>names.includes(n)),'表示設定の項目がサブメニューに出る（'+names.join('、')+'）');}
+  const names=await sub();check(['デザイン設定','ライトモード・ダークモード設定','配色設定','表の行の高さ','個人用カスタムCSS'].every(n=>names.includes(n)),'表示設定の項目がサブメニューに出る（'+names.join('、')+'）');
+  check(await page.locator('#appearance-custom-css [data-custom-css=personal]').isVisible()&&await page.locator('[data-unlisted]#appearance-custom-css,#appearance-custom-css [data-unlisted]').count()===0,'表示設定のページに「個人用カスタムCSS」の枠があり、隠していない（QHD4）');}
  // 表の行の高さ（共通の形：window.SemTableDensity と html[data-density]）。表示設定のページで選べて、標準は何も付けない。
  await page.evaluate(()=>location.hash='#/appearance');await page.waitForSelector('#appearance-density');
  check(await page.locator('input[name=table-density]').count()===3&&await page.locator('input[name=table-density]:checked').getAttribute('value')==='standard'&&await page.evaluate(()=>document.documentElement.dataset.density===undefined),'表の行の高さ：既定は標準で、html に data-density を付けない');

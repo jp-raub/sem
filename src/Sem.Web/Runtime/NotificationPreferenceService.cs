@@ -59,6 +59,18 @@ public sealed class NotificationPreferenceService(ApplicationDbContext db, TimeP
     sealed class Abort(NotificationPreferenceResult result) : Exception { public NotificationPreferenceResult Result { get; } = result; }
 
     /// <summary>日次ダイジェストの受信対象か（全体管理者、または担当管理者。送信直前の再確認・読取と同じ規則）。</summary>
+    /// <summary>種類ごとの設定（日次ダイジェスト）から、従来の「受け取らない」だけを書き写す（行がなければ作る。版は進めない）。呼び出し側のトランザクションの中で使う。</summary>
+    internal static async Task<bool> SetDigestOptOutAsync(ApplicationDbContext db, string userId, bool optOut, long now, CancellationToken ct)
+    {
+        if (!await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == userId, ct))
+        {
+            db.Set<UserNotificationPreference>().Add(new UserNotificationPreference { UserId = userId, ManualPushOptedOut = false, DailyDigestOptedOut = optOut, Version = 1, ChangedAt = now });
+            var saved = await db.SaveChangesAsync(ct) == 1; db.ChangeTracker.Clear(); return saved;
+        }
+        await db.Set<UserNotificationPreference>().Where(p => p.UserId == userId).ExecuteUpdateAsync(u => u.SetProperty(p => p.DailyDigestOptedOut, optOut).SetProperty(p => p.ChangedAt, now), ct);
+        return true;
+    }
+
     public static async Task<bool> DigestEligibleAsync(ApplicationDbContext db, string userId, bool isAdmin, CancellationToken ct) =>
         isAdmin || await db.Set<EventAdmin>().AsNoTracking().AnyAsync(a => a.UserId == userId, ct);
 

@@ -97,7 +97,8 @@
    +'<section class="panel" id="appearance-style"><h2>デザイン設定</h2><p>現在のデザイン：<strong id="appearance-style-value"></strong></p><button type="button" class="compact" id="appearance-style-open">デザインを変更</button></section>'
    +'<section class="panel" id="appearance-mode"><h2>ライトモード・ダークモード設定</h2><p>現在の明るさ：<strong id="appearance-mode-value"></strong></p><button type="button" class="compact" id="appearance-mode-open">明るさを変更</button></section>'
    +'<section class="panel" id="appearance-density"><h2>表の行の高さ</h2><p class="tiny muted">一覧の表の行の高さを選びます。アカウントに保存され、どの端末でも同じ高さになります。すべての表に使われます。</p><div role="radiogroup" aria-label="表の行の高さ">'+DENSITY.map(d=>`<label class="inline"><input type="radio" name="table-density" value="${d[0]}"${d[0]===densityGet()?' checked':''}> ${d[1]}<span class="tiny muted">（${d[2]}）</span></label>`).join(' ')+'</div><p class="tiny muted" id="appearance-density-status" role="status">'+densityState.note+'</p></section>'
-   +'<section class="panel" id="appearance-theme"><h2>配色設定</h2><p>現在の配色：<strong id="appearance-theme-value"></strong></p><button type="button" class="compact" id="appearance-theme-open">配色を変更</button></section>';
+   +'<section class="panel" id="appearance-theme"><h2>配色設定</h2><p>現在の配色：<strong id="appearance-theme-value"></strong></p><button type="button" class="compact" id="appearance-theme-open">配色を変更</button></section>'
+   +'<section class="panel" id="appearance-custom-css"><h2>個人用カスタムCSS</h2><p class="tiny muted">あなたのアカウントだけに使う見た目の指定です（CSS）。保存すると、次回以降のログインでも使われます。</p><button type="button" class="compact" data-custom-css="personal">個人用カスタムCSSを編集…</button></section>';
   const fill=()=>{const m=document.documentElement.dataset.mode,pl=document.documentElement.dataset.palette;$('#appearance-style-value').textContent=({soft:'やわらか',clean:'クリーン',tonal:'トーナル',sharp:'シャープ'})[document.documentElement.dataset.style]||document.documentElement.dataset.style||'やわらか';$('#appearance-mode-value').textContent={system:'端末の設定に従う',light:'ライト',dark:'ダーク'}[m]||mode;$('#appearance-theme-value').textContent={green:'グリーン',blue:'ブルー',purple:'パープル',amber:'アンバー'}[pl]||pl||palette;};fill();
   for(const r of app.querySelectorAll('input[name=table-density]'))r.onchange=()=>{if(r.checked)densitySet(r.value);};
   for(const id of['#appearance-style-open','#appearance-mode-open','#appearance-theme-open'])$(id).onclick=()=>{openAppearance();dialog.addEventListener('close',()=>{if(location.hash==='#/appearance'&&$('#appearance-mode-value'))fill();},{once:true});};
@@ -114,7 +115,8 @@
     {t:'メールアドレス',href:'#/account',target:'#my-email-frame',l:2},
     {t:'パスキー',href:'#/account',target:'#my-passkey-frame',l:2},
     {t:'あなたへの通知',href:'#/account',target:'#my-notify-frame',l:2},
-    
+    ...(person.isAdmin?[]:[{t:'他のユーザーへの招待',href:'#/account',target:'#my-invitation-frame',l:2}]),
+    ...(handoverVisible?[{t:'削除済みアカウントの情報の引き継ぎ',href:'#/account',target:'#my-handover-frame',l:2}]:[]),
     {t:'アカウント削除',href:'#/account',target:'#my-deletion-frame',l:2},
     ]},
    'APPEARANCE'];
@@ -125,7 +127,7 @@
    ...svc('#/admin/presets','イベントのプリセット設定',[['parts','演奏パート'],['phases','フェーズ'],['timetable','タイムテーブル'],['questions','イベント設問'],['checkin','チェックイン項目']]),
    ...svc('#/admin/notifications','通知設定',[['push','プッシュ通知'],['mail-server','メールの送信サーバー'],['user-messages','ユーザー向け通知内容'],['admin-messages','管理者向け通知内容'],['signature','メール通知の署名']]),
    ...svc('#/admin/accounts','ユーザー管理',[['users','ユーザー一覧'],['invitations','招待管理']]),
-   ...svc('#/admin/history','履歴',[['operations','操作履歴'],['audit','監査履歴']]),
+   ...svc('#/admin/history','履歴',[['operations','操作履歴'],['audit','監査履歴'],['delivery','通知メール送信履歴']]),
    ...svc('#/admin/backups','バックアップ管理',[['settings','バックアップ設定'],['list','バックアップ一覧']])]});
   if(person.isAdmin||person.managesEvents)groups.push({t:'承認待ちボックス',open:is(/^#\/admin\/approvals/),href:'#/admin/approvals',count:true,items:[]});
   return groups;
@@ -145,7 +147,7 @@
    if(items.length){const tg=document.createElement('button');tg.type='button';tg.className='menu-toggle compact';tg.dataset.menuToggle=g.t;tg.setAttribute('aria-expanded',String(shown(g)));tg.setAttribute('aria-label',g.t+'の下の項目を'+(shown(g)?'閉じる':'開く'));tg.textContent=shown(g)?'▾':'▸';tg.onclick=e=>{e.stopPropagation();menuFlip(g);};row.append(tg);}
    grp.append(row);return grp;};
   for(const g of menuModel()){
-   if(g==='APPEARANCE'){const ag={t:'表示設定',href:'#/appearance',open:h==='#/appearance'};const items=[['デザイン設定','#appearance-style'],['ライトモード・ダークモード設定','#appearance-mode'],['配色設定','#appearance-theme'],['表の行の高さ','#appearance-density']];/* 表示設定に含む設定項目は、サブメニューとして出す（2026-12-30 指示）。押すとその枠へ移る */const grp=head(ag,[...items,'btn']);grp.classList.add('menu-appearance');
+   if(g==='APPEARANCE'){const ag={t:'表示設定',href:'#/appearance',open:h==='#/appearance'};const items=[['デザイン設定','#appearance-style'],['ライトモード・ダークモード設定','#appearance-mode'],['配色設定','#appearance-theme'],['表の行の高さ','#appearance-density'],['個人用カスタムCSS','#appearance-custom-css']];/* 表示設定に含む設定項目は、サブメニューとして出す（2026-12-30 指示）。押すとその枠へ移る */const grp=head(ag,[...items,'btn']);grp.classList.add('menu-appearance');
     if(shown(ag)){for(const [label,target] of items){const a=document.createElement('a');a.href='#/appearance';a.textContent=label;a.className='menu-l2';a.dataset.managementMenu='true';a.dataset.target=target;grp.append(a);}if(appearanceButton&&h!=='#/appearance'){const ev=/^#\/events\/[^/?#]+$/.test(h);appearanceButton.textContent=ev?'◐ このイベントの表示設定':'◐ 表示設定を編集';appearanceButton.disabled=!!pending;grp.append(appearanceButton);}}
     tree.append(grp);continue;}
    const grp=head(g,g.items);
@@ -375,7 +377,7 @@
   if(soft){const wrap=app.querySelector('#admin-accounts-slot .table-wrap');if(wrap)wrap.scrollLeft=scroll||0;if(focus)document.getElementById(focus)?.focus({preventScroll:true});}
  }
  async function loadMyAccount(signal,token,soft){const actor=person.id;let shell=app.querySelector('.my-account');if(!soft||!shell||shell.dataset.actor!==actor){shell=null;window.SemAccountView.accept(location.hash,actor);}
- if(!shell){app.innerHTML='<div class="preview-page my-account" data-actor="'+esc(actor)+'"><div class="breadcrumb"><a href="#/">イベント一覧</a> / マイアカウント</div><h1>マイアカウント</h1><div id="my-account-frame"><div id="my-account-slot"><p role="status">アカウント情報を読み込んでいます。</p></div></div><section class="panel" id="my-notify-frame"><h2 id="my-device-heading">あなたへの通知：端末設定</h2><div id="my-device-slot"></div></section><section class="panel" id="my-access-frame"><h2>あなたへの通知：アクセスのあった端末</h2><div id="my-access-devices-slot"></div></section><section class="panel" id="my-content-frame"><h2 id="my-content-heading">あなたへの通知：通知する内容</h2><h3>サービスの通知</h3><div id="my-service-slot"></div><h3>イベントの通知（プリセット）</h3><div id="my-defaults-slot"></div></section><div id="my-notify-events"></div>'+(person.isAdmin?'':'<section class="panel" id="my-invitation-frame" data-unlisted><h2>招待の依頼と自分のリンク</h2><div id="my-invitation-slot"></div></section>')+'<section class="panel" id="my-deletion-frame"><h2>アカウント削除</h2><div id="my-deletion-slot"></div></section><section class="panel" id="my-handover-frame" data-unlisted hidden><h2>削除済みアカウントの情報の引き継ぎ</h2><div id="my-handover-slot"></div></section></div>';}
+ if(!shell){app.innerHTML='<div class="preview-page my-account" data-actor="'+esc(actor)+'"><div class="breadcrumb"><a href="#/">イベント一覧</a> / マイアカウント</div><h1>マイアカウント</h1><div id="my-account-frame"><div id="my-account-slot"><p role="status">アカウント情報を読み込んでいます。</p></div></div><section class="panel" id="my-notify-frame"><h2 id="my-device-heading">あなたへの通知：端末設定</h2><div id="my-device-slot"></div></section><section class="panel" id="my-access-frame"><h2>あなたへの通知：アクセスのあった端末</h2><div id="my-access-devices-slot"></div></section><section class="panel" id="my-content-frame"><h2 id="my-content-heading">あなたへの通知：通知する内容</h2><h3>サービスの通知</h3><div id="my-service-slot"></div><h3>イベントの通知（プリセット）</h3><div id="my-defaults-slot"></div></section><div id="my-notify-events"></div>'+(person.isAdmin?'':'<section class="panel" id="my-invitation-frame"><h2>他のユーザーへの招待</h2><div id="my-invitation-slot"></div></section>')+'<section class="panel" id="my-handover-frame" hidden><h2>削除済みアカウントの情報の引き継ぎ</h2><div id="my-handover-slot"></div></section><section class="panel" id="my-deletion-frame"><h2>アカウント削除</h2><div id="my-deletion-slot"></div></section></div>';}
  /* 区画ごとに読み、失敗は区画ごとに表示する（一方の失敗で他方を消さない）。401だけは全体をログインへ戻す。 */
  const fail=(id,text,retry)=>{const slot=document.getElementById(id);if(slot){slot.innerHTML='<p role="alert">'+text+'</p><button type="button" id="'+retry+'">再読み込み</button>';document.getElementById(retry).onclick=()=>refresh();}};
  const security=(async()=>{try{const v=await accountData(signal);if(token!==generation)return;const focus=soft?document.activeElement?.id:null,start=soft&&document.activeElement?.selectionStart,end=soft&&document.activeElement?.selectionEnd;brand(v.siteName);renderAccount(v);const input=focus&&document.getElementById(focus);if(input){input.focus({preventScroll:true});if(input.id==='new-email'&&start!==null&&start!==false)try{input.setSelectionRange(start,end);}catch{}}}catch(e){if(token!==generation||profileFailure(e))return;window.SemAccountView.reset();fail('my-account-slot','アカウント情報を表示できません。保存済みデータ・通信状態を確認できませんでした。パスキーがないことを意味しません。','retry-my-account');}})();

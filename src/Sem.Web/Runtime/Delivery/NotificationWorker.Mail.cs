@@ -113,7 +113,7 @@ public sealed partial class NotificationWorker
         if (!BusinessMailOutbox.IsProxyGroup(row.Kind, payload) && !(await NoticeDeliveryPlanner.WantedAsync(db, "registration", row.UserId, ct)).Mail) return (Cancelled, "MailOff", null); // 送る時点の設定（QNT35）
         try
         {
-            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.ForBusiness(row.Kind, payload).KindId, ct); // 読取だけ。読めなければ既定
+            var (template, common) = await MailTemplateStore.LoadAsync(db, MailTemplateValues.BusinessKindId(row.Kind, payload), ct); // 読取だけ。読めなければ既定
             return (null, "Send", BusinessMailComposer.Compose(row.Id, row.Kind, payload, template, common));
         }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値

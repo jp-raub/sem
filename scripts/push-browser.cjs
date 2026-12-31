@@ -88,10 +88,6 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   throw new Error('不明な呼出し ' + name);
  });
  await context.addInitScript(init);
- // 修正事項にない操作（テスト通知・他端末の解除）は既定で非表示。機能の検査のためだけに表示する
- const showUnlisted = () => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); };
- await context.addInitScript(showUnlisted); await page.addInitScript(showUnlisted); await page.evaluate(() => { document.documentElement.dataset.showUnlisted = ''; });
-
  // ---- 通信の記録（順序つき）。外部通信は0でなければならない ----
  const net = [], statuses = [], ext = [], devNet = [];
  context.on('request', r => {
@@ -346,6 +342,7 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   check(await currentRow().count() === 1 && await items().first().getAttribute('data-current') === 'true' && (await items().first().textContent()).includes('このブラウザー'), '「このブラウザー」の印が1件だけ付き、先頭に並ぶ');
   check((await currentRow().textContent()).includes('Chrome・Edge・Android など') && /\d{4}\/\d{2}\/\d{2}/.test(await currentRow().textContent()) && (await activeOther().textContent()).includes('登録：不明') && (await inactiveRow().textContent()).includes('通知は届きません'), 'ブラウザーの種類の固定語・登録日時（記録が無ければ「不明」）・ログイン終了の行は通知が届かない旨');
   check(!(await currentRow().locator('[data-push-test]').isDisabled()) && !(await activeOther().locator('[data-push-test]').isDisabled()) && await inactiveRow().locator('[data-push-test]').isDisabled(), 'テストボタンは有効な端末の行だけ押せる（ログイン終了の行は押せない）');
+  check(await currentRow().locator('[data-push-test]').isVisible() && await activeOther().locator('[data-push-test]').isVisible() && (await currentRow().locator('[data-push-test]').textContent()) === 'テスト通知を送る', '端末ごとの「テスト通知を送る」が一覧の各行に出ている（QHD8：隠さない）');
   await residual('一覧表示後'); await idLeak('一覧表示後');
   // マイアカウントの自動再取得は、アカウント（/api/ui/account）を読み直す。端末の通知の区画は描き直さない。
   let authedReads = 0; const onReq = r => { try { if (new URL(r.url()).pathname === '/api/ui/account') authedReads++; } catch { /* 無視 */ } }; page.on('request', onReq);
