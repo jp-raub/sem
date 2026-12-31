@@ -3038,7 +3038,7 @@ window.SemEventView=(()=>{
  const PX_RES={registered:'登録しました',taken:'他の人が先に確保していました（登録していません）',already:'すでに対象の参加者の登録です（変更なし）',unavailable:'枠が無効です。曲またはパートが削除された可能性があります（登録していません）'};
  // 画面（詳細の最新）で空いている枠。曲の並び（タイムテーブルの順）でまとめる。実際の可否はサーバーが最終判断する（先に取られたら taken）。
  function pxFreeSlots(c){const v=c.v;if(!v||!Array.isArray(v.slots))return [];const defs=new Map((v.definitions||[]).map(d=>[d.id,d.name])),rank=new Map([...c.songs.keys()].map((id,i)=>[id,i]));
-  return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'パート'}));}
+  return v.slots.filter(s=>s.displayName===null&&typeof s.userId!=='string'&&rank.has(s.songId)).sort((a,b)=>rank.get(a.songId)-rank.get(b.songId)).map(s=>({slotId:s.id,songId:s.songId,title:c.songs.get(s.songId),partName:defs.get(s.definitionId)||'演奏パート'}));}
  const pxCanRegister=c=>!!c.subject&&c.v?.phaseKind==='Custom'&&c.subject.maxPicks!==0;
  function pxRegOpen(preset){
   const c=px,d=document.querySelector('#dialog');if(!c||c.hidden||c.editing||!c.subject||c.reading||pxModal||!d||d.open||overviewSave.busy||!pxCanRegister(c))return;
@@ -3459,10 +3459,27 @@ window.SemEventView=(()=>{
   c.options.notice('受付QRの読取り','');
   const m=scModal={ctx:c,phase:'input',token:'',readOp:null,readTokenSent:null,read:null,doneOp:null,doneNote:null,checked:false,noteText:'',busy:false,dead:false,unknown:false,stale:false,error:'',info:''};
   d.dataset.receptionScan='input';scFill(m);}
+ // カメラ読取り：ボタンを押したときだけ部品を読み込む。読めたリンクは入力欄へ入れるだけで、自動では送らない。
+ function scLoadCamera(){
+  if(window.SemCameraScan)return Promise.resolve();
+  return new Promise((ok,ng)=>{const t=document.createElement('script');t.src='/assets/camera-scan.js';t.onload=()=>window.SemCameraScan?ok():ng(new Error('lib'));t.onerror=()=>ng(new Error('lib'));document.head.append(t);});
+ }
+ async function scCamera(m){
+  if(scModal!==m||m.busy)return;
+  if(m.cam&&!m.cam.el.hidden){m.cam.stop();return;}
+  m.error='';m.info='';
+  try{await scLoadCamera();}catch{m.error='カメラの読取り部品を読み込めませんでした。リンクを貼り付けてください。';scFill(m);return;}
+  if(scModal!==m)return;
+  if(!m.cam)m.cam=window.SemCameraScan.create({
+   onText:text=>{if(scModal!==m||m.phase!=='input')return;const t=document.querySelector('#scan-token');if(t)t.value=text;m.token=text;m.info='QRを読み取りました。内容を確かめて「読み取って申込状況を表示」を押してください。';scFill(m);},
+   onChange:()=>{if(scModal===m&&m.phase==='input')scFill(m);}});
+  m.cam.start();
+ }
  function scKeep(m){const n=document.querySelector('#reception-note'),k=document.querySelector('#reception-done'),t=document.querySelector('#scan-token');if(n)m.noteText=n.value;if(k)m.checked=k.checked;if(t)m.token=t.value;}
  function scFill(m){
   const d=document.querySelector('#dialog');if(scModal!==m||!d?.open)return;
   scKeep(m);
+  if(m.phase!=='input'&&m.cam&&!m.cam.el.hidden)m.cam.stop();
   const body=document.querySelector('#dialog-body'),submit=document.querySelector('#modal-submit'),cancel=document.querySelector('#cancel'),title=document.querySelector('#dialog-title'),el=rqEl,nodes=[],dt=m.ctx.options.dateText;
   document.querySelector('#modal-error').textContent=m.error;
   cancel.onclick=()=>{if(!m.busy)d.close();};
@@ -3472,6 +3489,7 @@ window.SemEventView=(()=>{
    nodes.push(el('p',{class:'tiny muted'},'参加者の受付QRのリンク（…/#/checkin?token=…）またはトークン（43文字）を貼り付けてください。読取りだけでは受付完了になりません。'));
    const label=el('label'),input=el('input',{id:'scan-token',name:'CheckinToken',type:'text',required:'',maxlength:'1000',autocomplete:'off',spellcheck:'false'});input.value=m.token;if(m.busy)input.disabled=true;
    label.append('QR内のリンク／トークン',input);nodes.push(label);focus='scan-token';
+   {const on=!!m.cam&&!m.cam.el.hidden,cb=el('button',{type:'button',id:'scan-camera-toggle'},on?'カメラを止める':'カメラで読み取る');if(m.busy)cb.disabled=true;cb.onclick=()=>scCamera(m);nodes.push(cb);if(m.cam)nodes.push(m.cam.el);if(m.info)nodes.push(el('p',{role:'status'},m.info));}
    submit.textContent='読み取って申込状況を表示';cancel.hidden=false;cancel.textContent='キャンセル';
   }else{
    title.textContent='QR読取り・受付対応の確認';
@@ -3508,6 +3526,7 @@ window.SemEventView=(()=>{
   if(scModal!==m||ck!==m.ctx)return;
   const token=scToken(m.token);
   if(token===null){m.error='受付QRのリンク、または43文字のトークンを入力してください。読取りは記録していません。';scFill(m);return;}
+  m.cam?.stop();
   if(m.readTokenSent!==token||!m.readOp){m.readOp=crypto.randomUUID();m.readTokenSent=token;}
   const c=m.ctx,op=m.readOp;m.error='';m.busy=true;scFill(m);
   let r;try{r=await overviewSend(c.eventId,JSON.stringify({operationId:op,token}),'checkin/reads',{});}catch{r={status:0};}
@@ -3544,7 +3563,7 @@ window.SemEventView=(()=>{
  // 受付一覧を取り直す（取得中なら終わってからもう一度）。
  function ckRefreshSoon(c){if(ck!==c||c.hidden)return;if(c.loading){c.reload=true;return;}c.at=0;ckLoad();}
  function scClose(quiet){
-  const m=scModal;scModal=null;if(!m)return;m.token='';m.read=null;
+  const m=scModal;scModal=null;if(!m)return;m.cam?.stop();m.cam=null;m.token='';m.read=null;
   const d=document.querySelector('#dialog'),cancel=document.querySelector('#cancel'),submit=document.querySelector('#modal-submit');
   if(d){delete d.dataset.receptionScan;if(d.open)d.close();}
   if(cancel){cancel.onclick=null;cancel.disabled=false;}if(submit)submit.disabled=false;document.querySelector('#modal-form')?.removeAttribute('aria-busy');

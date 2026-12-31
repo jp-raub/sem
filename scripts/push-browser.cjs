@@ -437,14 +437,9 @@ module.exports = async function ({ page, context, browser, base, check, appearan
   m = sim.log.length; await activeOther().locator('[data-push-remove]').click(); await page.locator('[data-push-remove-confirm]').click(); await waitItems(2); await waitDevMsg('端末の通知を解除しました');
   const rem1 = devPosts('remove').length;
   check(JSON.stringify(Object.keys(JSON.parse(devPosts('remove').pop().body))) === '["id"]' && rows().length === 2 && count(since(m), 'unsubscribe') === 0, '別の端末の解除：{id} だけを送り、DBから消える。このブラウザーの購読は外さない');
-  // 一括（ほかの端末）
-  other(); other();
-  await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitItems(4);
-  await page.click('#push-remove-others');
-  check((await page.locator('#push-others-confirm').textContent()).includes('3件の端末') && devPosts('remove-others').length === 0, '「ほかの端末をすべて解除」は件数つきの確認を出すだけ');
-  await page.locator('[data-push-remove-others-cancel]').click(); check(devPosts('remove-others').length === 0 && rows().length === 4, '「やめる」では何も送らない');
-  m = sim.log.length; await page.click('#push-remove-others'); await page.locator('[data-push-remove-others-confirm]').click(); await waitItems(1); await waitDevMsg('3件の端末の通知を解除しました');
-  check(devPosts('remove-others').length === 1 && devPosts('remove-others')[0].body === '{}' && rows().length === 1 && rows()[0].SessionHash && count(since(m), 'unsubscribe') === 0 && sim.sub !== null && await page.locator('#push-remove-others').isDisabled(), '一括解除：本文は {}・このブラウザーの行と購読は残る・残りが無ければボタンは押せない');
+  // 一括解除の画面を削除したので、残った別端末の行は合成DBから消して「このブラウザーの1件だけ」にそろえる（以降の検査の前提）
+  sql.prepare('DELETE FROM PushDevices WHERE Endpoint LIKE ?').run(FCM + 'other-%');
+  await page.reload(); await page.waitForSelector('#push-device #enable-push'); await waitItems(1);
   // このブラウザーの行の解除：既存の解除（unregister→unsubscribe）へ
   m = sim.log.length; await currentRow().locator('[data-push-remove]').click(); await page.locator('[data-push-remove-confirm]').click(); await waitBinding('未登録'); await waitItems(0);
   s = since(m);

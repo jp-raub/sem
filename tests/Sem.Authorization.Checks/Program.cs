@@ -177,7 +177,7 @@ try
     // 本文なしのGETと、CSRF・Origin つきの空JSON POST を、既知の動作名＋未知の動作名へ送る。
     var actionRoutes = new (string Prefix, string[] Actions, bool NeedsLogin, bool AdminOnly)[]
     {
-        ("/api/account/passkeys/", ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-reauth", "delete-confirm", "delete-complete", "zzz"], true, false),
+        ("/api/account/passkeys/", ["state", "add-begin", "add-reauth", "add-resend", "add-confirm", "add-options", "add-complete", "add-cancel", "delete-begin", "delete-reauth", "delete-confirm", "delete-complete", "rename", "zzz"], true, false),
         ("/api/account/email/", ["state", "begin", "reauth", "resend", "confirm", "cancel", "zzz"], true, false),
         ("/api/admin/recovery/", ["state", "begin", "start", "resend-begin", "resend", "zzz"], true, true),
         ("/api/admin/mail-settings/", ["state", "pending", "reauth-options", "submit", "resend", "approve", "cancel", "zzz"], true, true),

@@ -98,6 +98,20 @@ static class DeliveryFailureChecks
         Check(res.Json().GetProperty("sentRecent").EnumerateArray().All(r => r.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["at", "kind", "reason", "state"])), "成功の各件のキーも at・kind・reason・state だけ（宛先・本文なし）");
         Check(res.Json().GetProperty("recent").EnumerateArray().All(r => r.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["at", "kind", "reason", "state"])), "直近の各件のキーは at・kind・reason・state だけ");
         Check(!res.Body.Contains(Sentinel) && !res.Body.Contains("u-") && !res.Body.Contains("payload") && !res.Body.Contains(eventId) && !res.Body.Contains("bad word"), "宛先・利用者・イベント・本文・固定語でない理由を応答へ出さない");
+        // 絞り込み（種類・結果・期間・表示件数）。指定ありの応答にだけ matched（条件に合う記録の件数）が付く。件数の表（counts）は絞り込まない。
+        var byKind = await ca.Get(Route + "?kind=push-event&limit=20");
+        Check(byKind.Code == 200 && byKind.Json().GetProperty("recent").EnumerateArray().Select(Line).All(l => l.Contains("|push-event|")) && byKind.Json().GetProperty("recent").GetArrayLength() == 3 &&
+              byKind.Json().GetProperty("sentRecent").GetArrayLength() == 0 && byKind.Json().GetProperty("matched").GetInt32() == 3 && byKind.Json().GetProperty("counts").GetArrayLength() == 7, "種類で絞り込む（履歴だけが変わり、件数の表は全体のまま。matched は条件に合う件数）");
+        var byExpired = await ca.Get(Route + "?state=expired");
+        Check(byExpired.Json().GetProperty("recent").EnumerateArray().All(r => r.GetProperty("state").GetString() == "expired") && byExpired.Json().GetProperty("sentRecent").GetArrayLength() == 0 && byExpired.Json().GetProperty("matched").GetInt32() == 4, "結果が期限切れの絞り込み");
+        var bySent = await ca.Get(Route + "?state=sent");
+        Check(bySent.Json().GetProperty("recent").GetArrayLength() == 0 && bySent.Json().GetProperty("sentRecent").GetArrayLength() == 2 && bySent.Json().GetProperty("matched").GetInt32() == 2, "結果が成功の絞り込み");
+        var byFuture = await ca.Get(Route + "?from=2999-01-01&to=2999-01-31");
+        Check(byFuture.Code == 200 && byFuture.Json().GetProperty("recent").GetArrayLength() == 0 && byFuture.Json().GetProperty("matched").GetInt32() == 0, "期間（日本時間の日付）で絞り込む");
+        var big = await ca.Get(Route + "?limit=100");
+        Check(big.Code == 200 && big.Json().GetProperty("recent").GetArrayLength() == 12, "表示件数を増やすと、10件を超えて返す");
+        Check((await ca.Get(Route + "?state=x")).Code == 400 && (await ca.Get(Route + "?limit=7")).Code == 400 && (await ca.Get(Route + "?kind=x")).Code == 400 && (await ca.Get(Route + "?from=2026-1-1")).Code == 400 &&
+              (await ca.Get(Route + "?from=2026-02-01&to=2026-01-01")).Code == 400 && (await ca.Get(Route + "?kind=push-event&kind=mail-event")).Code == 400, "不正な絞り込み（未知の値・範囲外の件数・日付の形式・期間の逆転・重複）は400");
         Check(RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "読取では何も書かない");
 
         // 並べ替えの安定：同じ時刻なら種類順。11件目以降は落ちる。
