@@ -10,6 +10,8 @@ const ME = 'synthetic-user';
 const XA = 'sc-a', XB = 'sc-b', XC = 'sc-c', XD = 'sc-d', XE = 'sc-e', XF = 'sc-f';
 const EVIL = '<img src=x onerror=window.__xss=1>危険', NOTE = 'メモ<b>太字</b>の本文';
 const tokenOf = () => crypto.randomBytes(32).toString('base64url');
+const codeOf = (e, t) => String(crypto.createHmac('sha256', t).update('event-checkin-code:' + e).digest().readUInt32BE(0) % 100000000).padStart(8, '0');
+const codeHash = (e, c) => crypto.createHash('sha256').update('event-checkin-code:' + e + ':' + c).digest('hex').toUpperCase();
 const hashOf = t => crypto.createHash('sha256').update('event-checkin-qr:' + t).digest('hex').toUpperCase();
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -106,6 +108,7 @@ async function body({ page, context, base, check, database, errors, readLimits }
  mkUser(XA, 'ＡＢＣ太郎', 'たろう'); mkUser(XB, '花子', 'ハナコ'); mkUser(XC, EVIL, 'へんな'); mkUser(XD, 'QR再発行さん', 'さいはっこう'); mkUser(XE, '版違いさん', 'はんちがい'); mkUser(XF, '期限切れさん', 'きげんぎれ');
  await assign(E, 'A', XA); await assign(E, 'B', XB); spectate(E, XC); spectate(E, XD); spectate(E, XE); spectate(E, XF);
  const T = { A: issue(E, XA), B: issue(E, XB), C: issue(E, XC), D: issue(E, XD), E: issue(E, XE), F: issue(E, XF) };
+ const codeA = codeOf(E, T.A); run('UPDATE EventParticipantQrs SET ShortCodeHash = ? WHERE EventId = ? AND UserId = ?', codeHash(E, codeA), E, XA);
  const stray = tokenOf(); // 発行していないトークン（形式は正しい）
  lap('準備');
 
@@ -128,6 +131,19 @@ async function body({ page, context, base, check, database, errors, readLimits }
  check(readPosts().length === 1 && (await err()).includes('有効な参加者QRではありません') && (await err()).includes('記録していません') && count('EventQrReads', E) === before.reads, '無効QR（発行されていないトークン）は404 code qr：日本語の案内・読取りは記録されない');
  check(await page.locator('#scan-token').inputValue() === 'https://example.test/#/checkin?token=' + stray && (await title()) === TITLE_IN, '無効QRの後も入力欄の内容を残し、確認モーダルへは進まない');
  lap('無効QR');
+
+ // ---- 2b 受付コード（8桁）：QRの代わりに入力して読み取る。サーバーへは code だけを送る（トークンは送らない） ----
+ await closeDialog(); await openScan();
+ const nBefore = readPosts().length;
+ await page.locator('#scan-token').fill(codeA.slice(0, 4) + ' ' + codeA.slice(4)); await page.locator('#modal-submit').click(); await confirmShown();
+ const codePost = JSONS(readPosts()).slice(nBefore);
+ check((await dialogText()).includes('ＡＢＣ太郎') && codePost.length === 1 && codePost[0].code === codeA && !('token' in codePost[0]), '受付コード（空白入りの8桁）で読み取れる：確認モーダルに参加者を出し、code だけを送る');
+ await closeDialog(); await openScan();
+ await page.locator('#scan-token').fill('1234567'); await page.locator('#modal-submit').click(); await errWait();
+ check((await err()).includes('8桁の受付コード') && readPosts().length === nBefore + 1 && (await title()) === TITLE_IN, '7桁の数字は形式違いとして、送らずに案内する（読取りを記録しない）');
+ await closeDialog(); await openScan();
+ before.reads = count('EventQrReads', E); // 受付コードの読取り1件を基準に含める
+ lap('受付コード');
 
  // ---- 3 読取りの失敗（本物の応答ではなく注入）：403／429／500／形式違いの200／通信失敗。成功と表示せず、同じトークンの再送は同じ operationId ----
  const linkC = 'https://example.test/#/checkin?token=' + T.C;

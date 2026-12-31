@@ -25,7 +25,7 @@ public static class AdminNotificationKinds
 
     public static readonly IReadOnlyList<AdminNotificationKind> All =
     [
-        new(ApprovalRequired, "承認が必要な項目がある", "招待リンクの依頼・アカウント削除の申請・アカウント復旧の申請・登録の取り消しの申請など、承認または却下が必要な項目が届いたとき（申請1件ごとに1通。メール・Pushには種類名と承認待ちボックスの案内だけを載せます）。"),
+        new(ApprovalRequired, "承認が必要な項目がある", "招待リンクの依頼・アカウント削除の申請・アカウント復旧の申請・登録の取り消しの申請・兼務の例外の申請など、承認または却下が必要な項目が届いたとき（申請1件ごとに1通。メール・Pushには種類名と承認待ちボックスの案内だけを載せます）。"),
     ];
 
     /// <summary>通知（受信箱・配信）の発生元の種類から、受け取り方法を保存する種類へ。承認が必要な項目はすべて <see cref="ApprovalRequired"/>。</summary>
@@ -34,10 +34,12 @@ public static class AdminNotificationKinds
     /// <summary>参加者が自分の登録を取り消したとき、そのイベントの担当管理者へ届く通知（QSR1=B）。宛先は全体管理者ではなく<b>担当管理者</b>なので、全体管理者向けの設定画面（<see cref="All"/>）には並べない。
     /// 受け取り方法は既定（Pushのみ。端末を登録した人だけ）で固定。送信時の再確認も「全体管理者」でなく「いずれかのイベントの担当管理者」で行う。</summary>
     public const string SelfRelease = "self-release";
-    public static bool IsEventAdminKind(string kind) => string.Equals(kind, SelfRelease, StringComparison.Ordinal);
+    /// <summary>兼務の例外の申請（QRQ19）。宛先・受け取り方法は <see cref="SelfRelease"/> と同じ（担当管理者も受け取る）。</summary>
+    public const string PartException = "part-exception";
+    public static bool IsEventAdminKind(string kind) => kind is SelfRelease or PartException;
 
-    /// <summary>通知（受信箱・配信）の発生元の種類（4つ）。受け取り方法を保存する種類（<see cref="ApprovalRequired"/>）は含まない。</summary>
-    public static readonly IReadOnlyList<string> SourceKinds = [InvitationRequested, AccountDeletionRequest, AccountRecoveryRequest, SelfRelease];
+    /// <summary>通知（受信箱・配信）の発生元の種類（5つ）。受け取り方法を保存する種類（<see cref="ApprovalRequired"/>）は含まない。</summary>
+    public static readonly IReadOnlyList<string> SourceKinds = [InvitationRequested, AccountDeletionRequest, AccountRecoveryRequest, SelfRelease, PartException];
     public static bool IsKnown(string kind) => SourceKinds.Any(k => string.Equals(k, kind, StringComparison.Ordinal));
     /// <summary>設定画面で選べる種類（全体管理者向け）だけ。</summary>
     public static bool IsScreenKind(string kind) => string.Equals(kind, ApprovalRequired, StringComparison.Ordinal);

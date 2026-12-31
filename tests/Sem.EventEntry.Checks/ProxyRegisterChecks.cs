@@ -30,10 +30,10 @@ static class ProxyRegisterChecks
         $"{{\"operationId\":\"{op ?? Op()}\",\"subjectId\":{subject},\"phaseId\":{phase},\"reason\":{reason},\"slotIds\":{slots}}}";
 
     static IDataProtector Protector(Harness h) => h.App.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(BusinessMailOutbox.ProtectorPurpose);
-    static Task<List<BusinessNotification>> Mails(Harness h) => h.Db(d => d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
+    internal static Task<List<BusinessNotification>> Mails(Harness h) => h.Db(d => d.BusinessNotifications.AsNoTracking().OrderBy(x => x.Id).ToListAsync());
     static BusinessMailOutbox.Payload? Open(Harness h, BusinessNotification n) => BusinessMailOutbox.Open(Protector(h), n.ProtectedPayload);
-    static Task<List<Audit>> Audits(Harness h) => h.Db(async d => (await d.Audits.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
-    static Task<List<RegistrationOperation>> Ops(Harness h) => h.Db(async d => (await d.RegistrationOperations.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
+    internal static Task<List<Audit>> Audits(Harness h) => h.Db(async d => (await d.Audits.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
+    internal static Task<List<RegistrationOperation>> Ops(Harness h) => h.Db(async d => (await d.RegistrationOperations.AsNoTracking().ToListAsync()).OrderBy(a => a.Id, StringComparer.Ordinal).ToList());
     static async Task<string?> Owner(Harness h, string slot) => await h.Db(async d => (await d.SongParts.AsNoTracking().SingleAsync(x => x.Id == slot)).AssignedUserId);
     static string Keys(JsonElement e) => string.Join(",", e.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 

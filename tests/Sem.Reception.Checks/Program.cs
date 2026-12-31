@@ -15,5 +15,6 @@ await CompleteLimitChecks.RunAsync();
 await CancelChecks.RunAsync(); // WP19 PR④：受付取消API
 await CancelConcurrencyChecks.RunAsync();
 await CancelLimitChecks.RunAsync();
+await CheckinCodeChecks.RunAsync(); // 受付コード（8桁）：発行・読取り・再発行・当てずっぽうの対策
 await CheckinItemChecks.RunAsync(); // 受付の接続書⑪：チェックイン項目の編集・既定値・本人の確認
 Console.WriteLine($"受付QRの発行・再発行・本人状態API、QR読取の記録API、受付完了API、受付取消API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");

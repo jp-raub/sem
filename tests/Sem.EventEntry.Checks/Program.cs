@@ -27,6 +27,7 @@ await Step("a","CommentChecks.RunAsync",()=>CommentChecks.RunAsync()); // WP17 P
 await Step("a","CommentDeleteChecks.RunAsync",()=>CommentDeleteChecks.RunAsync()); // WP17 PR⑤：管理者によるコメント削除API（同時実行は ConcurrencyChecks.cs の末尾）
 await Step("b","OwnCommentDeleteChecks.RunAsync",()=>OwnCommentDeleteChecks.RunAsync()); // WP17 PR⑦：本人によるコメント削除API（同時実行・流量を含む）
 await Step("b","SelfReleaseChecks.RunAsync",()=>SelfReleaseChecks.RunAsync()); // 本人による登録の取り消しAPI（POST /api/ui/events/{id}/my-releases。同時実行・流量を含む）
+await Step("b","PartExceptionChecks.RunAsync",()=>PartExceptionChecks.RunAsync()); // 兼務の例外の申請・判断API（part-exception-requests）
 await Step("b","ReleaseChecks.RunAsync",()=>ReleaseChecks.RunAsync());
 await Step("b","ReleaseConcurrencyChecks.RunAsync",()=>ReleaseConcurrencyChecks.RunAsync());
 await Step("b","ProxyRegisterChecks.RunAsync",()=>ProxyRegisterChecks.RunAsync()); // 代理登録 PR③：管理者による代理登録API（本人宛メール通知の強制）

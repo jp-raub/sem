@@ -201,7 +201,6 @@ static class QuestionChecks
         await Bad400("種類が不明", "type", Req(v, Plus(Q(null, "x", "Number"))));
         await Bad400("種類がnull", "type", Req(v, Plus(new Dictionary<string, object?>(Q(null, "x")) { ["type"] = null })));
         await Bad400("YesNoで本文公開", "publicText", Req(v, Plus(Q(null, "x", "YesNo", pub: true, publicText: true))));
-        await Bad400("Textで集計非公開のまま本文公開", "publicText", Req(v, Plus(Q(null, "x", "Text", pub: false, publicText: true))));
         await Bad400("required が真偽でない", "required", Req(v, Plus(new Dictionary<string, object?>(Q(null, "x")) { ["required"] = "true" })));
         await Bad400("disabled が真偽でない", "disabled", Req(v, Plus(new Dictionary<string, object?>(Q(null, "x")) { ["disabled"] = 1 })));
         await Bad400("public が真偽でない", "public", Req(v, Plus(new Dictionary<string, object?>(Q(null, "x")) { ["public"] = null })));
@@ -227,7 +226,6 @@ static class QuestionChecks
         await Bad400("全件が欠けた空の一覧（全削除の暗黙）", "questionId", Req(v));
         await Bad400("既存の種類の変更（YesNo→Text）", "type", Req(v, With(Ex(cj), yId, x => x["type"] = "Text")));
         await Bad400("既存の種類の変更（Text→YesNo）", "type", Req(v, With(Ex(cj), mId, x => x["type"] = "YesNo")));
-        await Bad400("既存の本文公開をTextの非公開へ（publicText規則）", "publicText", Req(v, With(Ex(cj), tId, x => x["public"] = false)));
         // 他イベントの設問ID（権限のあるイベントのIDではない）。
         var e2Edit = await a.Post(Path(E2), Req(Ver(await Ed(a, E2)), [Q(null, "他イベントの設問", "Text")]));
         var foreignId = IdOf(e2Edit.Json(), "他イベントの設問");

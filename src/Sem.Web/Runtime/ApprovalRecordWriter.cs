@@ -8,7 +8,7 @@ namespace Sem.Web.Runtime;
 /// </summary>
 internal static class ApprovalRecordWriter
 {
-    public const string AccountDeletion = "AccountDeletion", AccountRecovery = "AccountRecovery", InvitationRequest = "InvitationRequest", SelfRelease = "SelfRelease";
+    public const string AccountDeletion = "AccountDeletion", AccountRecovery = "AccountRecovery", InvitationRequest = "InvitationRequest", SelfRelease = "SelfRelease", PartException = "PartException";
     public const int ReasonMax = 500, SummaryMax = 200;
 
     public static void Add(ApplicationDbContext db, string kind, string requestId, string? eventId, string applicantId, string reviewerId, bool approve,

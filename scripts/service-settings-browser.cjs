@@ -736,7 +736,7 @@ async function eventPresetSection(c) {
  await page.locator(panel('question') + ' [data-act="add"]').click();
  await page.locator(panel('question') + ' [data-f="text"]').nth(1).fill('備考');
  await page.locator(panel('question') + ' [data-f="type"]').nth(1).selectOption('Text');
- check(await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).isDisabled(), '自由記述でも集計を公開しないうちは、本文の公開は選べない');
+ check(await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).isEnabled(), '自由記述なら、集計を公開しなくても本文の公開を選べる（QRQ15：集計の公開と別）');
  await page.locator(panel('question') + ' [data-f="public"]').nth(1).check();
  await page.locator(panel('question') + ' [data-f="publicText"]').nth(1).check();
  await page.locator(panel('question') + ' [data-f="type"]').nth(1).selectOption('YesNo');

@@ -189,6 +189,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await waitUntil(() => detailGets > d0, '詳細の再取得（表示の復帰）', 20000); await sleep(400);
  check(detailGets === d0 + 1 && getsNow() === g0 && await page.locator('#my-checkin-qr').count() === 1 && await page.locator('#checkin-link').count() === 0, '閉じた後の再取得は詳細だけ。30秒以内は状態を取り直さず、リンクはDOMに残らない');
  check(await page.evaluate(() => { const i = document.querySelector('#my-checkin-qr-image'); return !!i && i.closest('#checkin-self') !== null && i.src.startsWith('data:image/svg+xml') && i.alt.includes('QR') && !!document.querySelector('#checkin-self').textContent.includes('受付担当者にこのQRを見せてください'); }), 'タブを開くだけで、自分の受付QRの画像が直接見える（モーダルを開かなくてよい。リンク文字列は出さない）');
+ check(await page.evaluate(() => { const c = document.querySelector('#my-checkin-code'); return !!c && c.closest('#checkin-self') !== null && /^[0-9]{4} [0-9]{4}$/.test(c.textContent.replace('受付コード：', '').trim()); }), 'タブを開くと、QRの下に受付コード（4桁＋4桁）も見える');
 
  // ---- 6 再発行：確認→キャンセルでは送らない→確認で1回だけ（二重クリック）→旧リンク無効 ----
  await openQr(); p0 = postsNow();
@@ -234,7 +235,7 @@ async function body({ page, context, reference, base, check, appearanceReady, da
  check((await bodyText()).includes('期限（2020/01/01 09:00）を過ぎています') && (await bodyText()).includes('手動での受付を依頼') && await page.locator('#reissue-checkin, #checkin-link').count() === 0, '期限切れ：再発行はサーバーが拒否するため、手動受付の依頼を案内（再発行ボタンは出さない）');
  await closeQr(); await unstub();
  const fake = 'A'.repeat(43);
- await stub('GET', 200, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:'+(19876+PO)+'/#/checkin?token=' + fake, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', reception: 'none' });
+ await stub('GET', 200, { issued: true, version: 2, expiresAt: iso, expired: false, displayable: true, url: 'https://localhost:'+(19876+PO)+'/#/checkin?token=' + fake, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', code: null, reception: 'none' });
  await qbudget(); await page.locator('#my-checkin-qr').click(); await settled();
  check(await page.locator('#dialog-body img').count() === 0 && (await bodyText()).includes('QR画像を表示できませんでした') && await link() === 'https://localhost:'+(19876+PO)+'/#/checkin?token=' + fake, '異常なSVG（<script>）は画像にせず、受付リンクだけ表示する');
  await closeQr(); await unstub();
