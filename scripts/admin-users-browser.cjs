@@ -68,7 +68,6 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
   async function client({ uv = true } = {}) {
    const id = nextClient++;
    const context = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Forwarded-For': `203.0.117.${id}` } });
-   await context.addInitScript(() => { const f = () => { if (document.documentElement) document.documentElement.dataset.showUnlisted = ''; }; f(); document.addEventListener('DOMContentLoaded', f); }); // 修正事項にない部品（復旧モード開始）は既定で非表示。機能の検査のためだけに表示する
    await context.addInitScript(() => { try { const g0 = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'sem.layout-mode' ? 'mobile' : g0.call(this, k); }; } catch {} }); // 既存の検査はハンバーガー前提（PC表示は menu-browser で確かめる）
    const external = [];
    await context.route('**/*', route => { const u = new URL(route.request().url()); if (u.hostname !== 'localhost') { external.push(u.hostname); return route.abort(); } return route.continue(); });
@@ -210,7 +209,7 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await admin.page.click('#admin-users-prev');
    await admin.page.waitForSelector('#admin-users-next:not([disabled])');
    await openModal(admin, 'au-plain');
-   check(await admin.page.locator('#account-start-recovery').count() === 1, '新ルートの行から詳細と認証リセット開始が開ける');
+   check(await admin.page.locator('#account-start-recovery').count() === 1 && await admin.page.locator('#admin-users-recovery').isVisible() && await admin.page.locator('#account-start-recovery').isVisible(), '新ルートの行から詳細と認証リセット開始が開ける。認証のリセットはユーザーのモーダルの中に隠さず表示する（QHD2）');
    await closeModal(admin);
   }
   // 一覧に権限の編集ボタン・チェックは無い（権限の付与・解除は、表示名を押して開く画面だけ。2026-12-30 指示）
