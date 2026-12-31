@@ -3,7 +3,7 @@
 window.SemEventView=(()=>{
  let answerPopup=null,answerAnchor=null,suppressAnswerFocus=false,answerHideTimer=null;
  function clearTransient(){clearTimeout(answerHideTimer);answerHideTimer=null;answerPopup?.remove();answerPopup=null;if(answerAnchor){answerAnchor.setAttribute('aria-expanded','false');answerAnchor.removeAttribute('aria-controls');}answerAnchor=null;}
- function answersValid(qs){return Array.isArray(qs)&&qs.every(q=>q&&['id','text','type'].every(k=>typeof q[k]==='string')&&['YesNo','Text'].includes(q.type)&&typeof q.publicText==='boolean'&&Number.isSafeInteger(q.answeredCount)&&q.answeredCount>=0&&Array.isArray(q.groups)&&q.groups.every(g=>g&&(g.value===null||typeof g.value==='string')&&Number.isSafeInteger(g.count)&&g.count>=0&&Array.isArray(g.respondents)&&g.count===g.respondents.length&&g.respondents.every(p=>p&&typeof p.id==='string'&&typeof p.displayName==='string'))&&q.groups.reduce((n,g)=>n+g.count,0)===q.answeredCount&&(q.type==='YesNo'?q.groups.length===2&&q.groups[0].value==='YES'&&q.groups[1].value==='NO'&&!q.publicText:q.publicText?q.groups.every(g=>g.value!==null):q.groups.length===1&&q.groups[0].value===null));}
+ function answersValid(qs){return Array.isArray(qs)&&qs.every(q=>q&&['id','text','type'].every(k=>typeof q[k]==='string')&&['YesNo','Text'].includes(q.type)&&typeof q.publicText==='boolean'&&Number.isSafeInteger(q.answeredCount)&&q.answeredCount>=0&&Array.isArray(q.groups)&&q.groups.every(g=>g&&(g.value===null||typeof g.value==='string')&&Number.isSafeInteger(g.count)&&g.count>=0&&Array.isArray(g.respondents)&&(g.respondents.length===0||g.count===g.respondents.length)&&g.respondents.every(p=>p&&typeof p.id==='string'&&typeof p.displayName==='string'))&&q.groups.reduce((n,g)=>n+g.count,0)===q.answeredCount&&(q.type==='YesNo'?q.groups.length===2&&q.groups[0].value==='YES'&&q.groups[1].value==='NO'&&!q.publicText:q.publicText?q.groups.every(g=>g.value!==null):q.groups.length===1&&q.groups[0].value===null));}
  // 管理者の代理操作を本人へ示す注意書き（派生表示。本人は消せない・既読管理なし）。理由・回答値は届かない。名前・日時は文字として挿入する。
  function proxyHTML(list,esc,dateText){if(!Array.isArray(list))return '';const label={register:'登録',answers:'設問回答',release:'登録の解除'};const items=list.filter(c=>c&&typeof c.byName==='string'&&label[c.kind]&&typeof c.at==='string'&&Number.isFinite(Date.parse(c.at))).slice(0,3);if(!items.length)return '';return `<div class="notice proxy-changes" id="proxy-changes" role="status">${items.map(c=>`<p class="tiny">管理者（${esc(c.byName)}）があなたの${label[c.kind]}を変更しました（${esc(dateText(c.at))}）</p>`).join('')}</div>`;}
  const ANSWER_PAGE=20,ANSWER_ROWS=50,COMMENT_PAGE=50,paging={id:null,comments:COMMENT_PAGE,ans:{q:[],t:ANSWER_ROWS,open:false}}; // 「さらに表示」の件数は、定期の再取得で描画し直しても保つ（メモリだけ）
@@ -1046,13 +1046,13 @@ window.SemEventView=(()=>{
  // 設問の編集用取得・保存は回答の値・回答者を扱わない。回答一覧（管理者のみ）は別の製品API（GET .../questions/answers）を手動の「最新を取得」だけで呼ぶ（下の ans*）。質問文は常に文字として表示する（HTMLとして実行しない）。端末ストレージは使わない。
  let qs=null,qsOptions=null,qsModal=null,qsEpoch=0;const qsSave={unknown:false,op:null,sig:null};
  const qsFixed={text:'質問文は1〜200文字で入力してください（前後の空白は除き、改行・制御文字は使えません）。',count:'設問は合計50件までです。'};
- const qsServerFixed={text:qsFixed.text,count:qsFixed.count,type:'回答形式を確認してください（作成後に回答形式は変更できません）。',publicText:'本文の公開は、自由記述で集計を公開する設問だけ選べます。',
+ const qsServerFixed={text:qsFixed.text,count:qsFixed.count,type:'回答形式を確認してください（作成後に回答形式は変更できません）。',publicText:'本文の公開は、自由記述の設問だけ選べます。',
   questionId:'設問の指定を確認してください（他の編集で設問が変わった可能性があります）。「最新の設問を取得して下書きを重ねる」で確認できます。',
   questions:'入力内容を確認してください。',deleted:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',body:'入力内容を確認してください。'};
  const qsKeys='questionVersion,questions',qsItemKeys='disabled,hasAnswers,id,public,publicText,required,text,type';
  // 編集用取得（GET .../questions/editor）と保存の成功応答は同じ形。余分・不足・型違いは受けない（回答の値・回答者は含まれない）。
  function qsValid(v){if(!v||typeof v!=='object'||Object.keys(v).sort().join(',')!==qsKeys||typeof v.questionVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.questionVersion)||!Array.isArray(v.questions)||v.questions.length>50)return false;
-  const ids=new Set();return v.questions.every(q=>{if(!q||typeof q!=='object'||Object.keys(q).sort().join(',')!==qsItemKeys||typeof q.id!=='string'||!q.id||q.id.length>128||ids.has(q.id)||typeof q.text!=='string'||!q.text||q.text.length>200||!['YesNo','Text'].includes(q.type)||![q.required,q.disabled,q.public,q.publicText,q.hasAnswers].every(b=>typeof b==='boolean')||q.publicText&&(q.type!=='Text'||!q.public))return false;ids.add(q.id);return true;});}
+  const ids=new Set();return v.questions.every(q=>{if(!q||typeof q!=='object'||Object.keys(q).sort().join(',')!==qsItemKeys||typeof q.id!=='string'||!q.id||q.id.length>128||ids.has(q.id)||typeof q.text!=='string'||!q.text||q.text.length>200||!['YesNo','Text'].includes(q.type)||![q.required,q.disabled,q.public,q.publicText,q.hasAnswers].every(b=>typeof b==='boolean')||q.publicText&&q.type!=='Text')return false;ids.add(q.id);return true;});}
  // 下書き（work）＝削除しない既存設問全件＋新規（key。id は null）の完全な一覧（保存後の並び）と、削除する既存設問のID。hasAnswers＝削除ボタンの事前判定（最終判断はサーバー）。
  const qsRowOf=q=>({id:q.id,text:q.text,type:q.type,required:q.required,disabled:q.disabled,public:q.public,publicText:q.publicText,hasAnswers:q.hasAnswers});
  const qsFromBase=b=>({questions:b.questions.map(qsRowOf),deleted:[]});
@@ -1063,7 +1063,7 @@ window.SemEventView=(()=>{
   const d=document.querySelector('#dialog');if(d?.open&&d.dataset.questionEditor==='true')d.close();}
  // 取得し直した最新（nb）へ、旧下書き（ow。旧base＝ob）の変更だけを重ねる（編集した既存・新規・削除・並び順）。存在しない対象は落とし、回答が付いた設問の削除は取り消す。
  function qsRebase(ob,ow,nb){const w=qsFromBase(nb),o=qsFromBase(ob),sig=q=>JSON.stringify([q.text,q.required,q.disabled,q.public,q.publicText]);
-  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);if(target&&before&&sig(before)!==sig(q))Object.assign(target,{text:q.text,required:q.required,disabled:q.disabled,public:q.public,publicText:target.type==='Text'&&q.public&&q.publicText});}
+  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);if(target&&before&&sig(before)!==sig(q))Object.assign(target,{text:q.text,required:q.required,disabled:q.disabled,public:q.public,publicText:target.type==='Text'&&q.publicText});}
   for(const id of ow.deleted){const i=w.questions.findIndex(x=>x.id===id);if(i>=0&&!w.questions[i].hasAnswers){w.questions.splice(i,1);w.deleted.push(id);}}
   const kept=ow.questions.filter(q=>q.id&&w.questions.some(x=>x.id===q.id)).map(q=>q.id),was=o.questions.filter(q=>kept.includes(q.id)).map(q=>q.id);
   if(JSON.stringify(kept)!==JSON.stringify(was)){const rank=new Map(kept.map((id,i)=>[id,i])),mine=w.questions.filter(q=>rank.has(q.id)).sort((a,b)=>rank.get(a.id)-rank.get(b.id)),others=w.questions.filter(q=>!rank.has(q.id));w.questions=[...mine,...others];}
@@ -1086,7 +1086,7 @@ window.SemEventView=(()=>{
   if(s.status==='loading')return '<h2>イベント設問</h2><p id="question-status" class="tiny muted" role="status">イベント設問の編集内容を読み込んでいます。</p>';
   if(s.status==='error')return `<h2>イベント設問</h2><p id="question-status" class="tiny muted" role="alert">${esc(s.error)} <button type="button" id="question-retry" class="compact">再読み込み</button></p>`;
   const lock=overviewSave.busy?' disabled':'',list=s.work.questions,n=list.length;
-  const items=list.map((q,i)=>{const ref=qsRef(q),info=[q.type==='YesNo'?'YES / NO':'自由記述',q.required?'必須':'任意',q.disabled?'停止中':'使用中',q.public?(q.publicText?'集計・本文を公開':'集計を公開'):'非公開'];if(q.hasAnswers)info.push('回答あり（削除不可。使用停止を利用）');if(!q.id)info.push('新規（未保存）');
+  const items=list.map((q,i)=>{const ref=qsRef(q),info=[q.type==='YesNo'?'YES / NO':'自由記述',q.required?'必須':'任意',q.disabled?'停止中':'使用中',[q.public?'集計を公開':'',q.publicText?'本文を公開':''].filter(Boolean).join('・')||'非公開'];if(q.hasAnswers)info.push('回答あり（削除不可。使用停止を利用）');if(!q.id)info.push('新規（未保存）');
    return `<div class="question-definition" data-question-ref="${esc(ref)}"><strong>${esc(q.text)}</strong><small>${esc(info.join(' · '))}</small><div class="actions"><button type="button" data-question-edit="${esc(ref)}" class="compact"${lock}>編集</button><button type="button" data-question-toggle="${esc(ref)}" class="compact"${lock}>${q.disabled?'再開':'使用停止'}</button><button type="button" data-question-move="${i},-1" class="compact"${i===0||lock?' disabled':''}>↑</button><button type="button" data-question-move="${i},1" class="compact"${i===n-1||lock?' disabled':''}>↓</button><button type="button" data-question-delete="${esc(ref)}" class="compact danger"${q.hasAnswers||lock?' disabled':''}${q.hasAnswers?' title="回答があるため削除できません。使用停止を利用してください。"':''}>削除</button></div></div>`;}).join('');
   return `<h2>イベント設問</h2><button id="add-question" class="compact"${lock}>＋ 設問を追加</button>${s.conflict?`<div class="actions"><button type="button" id="question-reload" class="compact"${lock}>最新の設問を取得して下書きを重ねる</button></div>`:''}${items||'<p class="muted tiny">パート申込み時に回答する設問を追加できます。</p>'}<div class="answer-list-section"><h3>回答一覧（管理者のみ）</h3><div id="question-answer-list">${ansInner(s)}</div></div><p class="tiny muted" id="question-scope">設問 ${n} / 50件。変更は最後の保存で確定します（設問は概要・フェーズ・タイムテーブルの後に別の通信で送ります）。回答形式は作成後に変更できません。回答がある設問は削除できないので、使用停止にして新しい設問を追加してください。使用停止にすると公開の回答状況から隠れ、再開すると戻ります。回答一覧は担当管理者と全体管理者だけが「最新を取得」で表示でき、取得は監査ログに記録されます（保存した設問の回答だけで、下書きの変更は反映しません）。公開集計の即時更新はこの区画では扱いません。</p>`;}
  function qsPaint(focus){const root=document.querySelector('#question-section');if(!root||!qs||!qsOptions)return;root.innerHTML=qsInner();qsBind(root);overviewPaint();if(focus)focus(root)?.focus();}
@@ -1114,7 +1114,7 @@ window.SemEventView=(()=>{
    '<p class="tiny muted">初期値は非公開。自由記述は回答件数と回答者だけを公開し、回答本文は公開しません。</p>'+
    inline('自由記述の回答本文を公開する',false,'question.publicText',`<input name="PublicText" type="checkbox"${q&&q.publicText?' checked':''}>`,true)+
    '<p class="tiny muted">回答本文は、この許可を明示した設問だけ内容別グラフに表示します。既存の公開設問も初期値は本文非公開です。自由記述で、回答数と回答者を公開するときだけ選べます。</p>';
-  const field=name=>body.querySelector('[name="'+name+'"]'),sync=()=>{const type=q?q.type:field('type').value,allowed=type==='Text'&&field('Public').checked,pt=field('PublicText');pt.disabled=!allowed;if(!allowed)pt.checked=false;};
+  const field=name=>body.querySelector('[name="'+name+'"]'),sync=()=>{const type=q?q.type:field('type').value,allowed=type==='Text',pt=field('PublicText');pt.disabled=!allowed;if(!allowed)pt.checked=false;};
   field('type').addEventListener('change',sync);field('Public').addEventListener('change',sync);sync();
   body.addEventListener('input',()=>{const e=document.querySelector('#modal-error');if(e)e.textContent='';});
   fieldHelp(body,()=>qsModal&&qsModal.epoch===epoch);
@@ -1125,7 +1125,7 @@ window.SemEventView=(()=>{
   try{const text=ttText(f('text').value,1);if(text===null)throw Error(qsFixed.text);
    if(!o&&s.work.questions.length>=50)throw Error(qsFixed.count);
    const type=o?o.type:f('type').value;if(!['YesNo','Text'].includes(type))throw Error(qsServerFixed.type);
-   const pub=f('Public').checked;v={text,type,required:f('required').checked,public:pub,publicText:type==='Text'&&pub&&f('PublicText').checked};}
+   const pub=f('Public').checked;v={text,type,required:f('required').checked,public:pub,publicText:type==='Text'&&f('PublicText').checked};}
   catch(e){if(error)error.textContent=e.message;return;}
   let ref;if(o){const target=s.work.questions.find(x=>qsRef(x)===m.ref);if(!target){if(error)error.textContent='この設問は最新の取得で変更されました。閉じて開き直してください。';return;}Object.assign(target,v);ref=qsRef(target);}
   else{const row={key:'k-'+createUuid(),id:null,...v,disabled:false,hasAnswers:false};s.work.questions.push(row);ref=qsRef(row);}
