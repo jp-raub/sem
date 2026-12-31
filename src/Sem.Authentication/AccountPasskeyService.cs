@@ -389,6 +389,33 @@ public sealed class AccountPasskeyService(
         return changed == 1 ? AccountPasskeyStatus.Ok : AccountPasskeyStatus.NotFound;
     }
 
+    // ---- 名称変更 -----------------------------------------------------------------------------
+
+    /// <summary>
+    /// 本人のパスキーの表示名だけを変える（Credential・署名回数・作成日時は変えない）。再認証は要らない（名前は認証の根拠でないため）。
+    /// 他人のref・存在しないrefは一律NotFound。名前は追加時と同じ規則（NFC・1〜60文字・制御文字不可）。
+    /// </summary>
+    public async Task<AccountPasskeyStatus> RenameAsync(AccountPasskeySession s, string keyRef, string rawName, CancellationToken ct)
+    {
+        var name = NormalizeName(rawName);
+        if (name is null) return AccountPasskeyStatus.Rejected;
+        if (await LoadOwnerAsync(s, ct) is null) return AccountPasskeyStatus.Rejected;
+        var target = (await KeysAsync(s.UserId, ct)).FirstOrDefault(k => KeyRef(s.UserId, k.CredentialId) == keyRef);
+        if (target is null) return AccountPasskeyStatus.NotFound;
+        return await WriteAsync(async () =>
+        {
+            try
+            {
+                // 標準ストア経由で、同じ本人・同じCredentialIDの行の名前だけを更新する（Credentialの中身は変えない）。
+                target.Name = name;
+                await PasskeyStore.AddOrUpdatePasskeyAsync(new ApplicationUser { Id = s.UserId }, target, ct);
+                await db.SaveChangesAsync(ct);
+                return (AccountPasskeyStatus.Ok, true);
+            }
+            catch (DbUpdateException) { return (AccountPasskeyStatus.Rejected, false); }
+        }, ct);
+    }
+
     // ---- 削除 1. delete-begin --------------------------------------------------------------
 
     /// <summary>
