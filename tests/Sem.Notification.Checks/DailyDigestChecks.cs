@@ -19,6 +19,7 @@ static class DailyDigestChecks
     public static async Task RunAsync()
     {
         await ComposeAsync();
+        await PushAsync();
         await TimingAsync();
         await TallyAsync();
         await ConcurrencyAsync();
@@ -62,6 +63,31 @@ static class DailyDigestChecks
     }
 
     static Task GrantAdmin(Env e, string eventId, U user) => e.Db(async d => { d.Set<EventAdmin>().Add(new EventAdmin { EventId = eventId, UserId = user.Id, GrantedAt = "2026-01-01T00:00:00.000Z" }); await d.SaveChangesAsync(); });
+
+    // ---- プッシュ（QNT41＝A）：種類ごとの設定でプッシュをオンにした人だけ。メールは従来どおり全員 ----
+    static async Task PushAsync()
+    {
+        await using var e = await Env.StartAsync();
+        var a = await e.SeedUser("pa"); await GrantAdmin(e, Env.EventId, a);
+        var b = await e.SeedUser("pb"); await GrantAdmin(e, Env.EventId, b);
+        await Op(e, Env.EventId, "Register", "2026-10-25T12:00:00", await e.SeedUser("pp"));
+        await e.Db(async d =>
+        {
+            d.PushDevices.Add(new PushDevice { Id = "dg-d1", UserId = a.Id, Endpoint = "https://push.invalid/dg", P256dh = "k", Auth = "a" });
+            d.PushDevices.Add(new PushDevice { Id = "dg-d2", UserId = b.Id, Endpoint = "https://push.invalid/dg2", P256dh = "k", Auth = "a" });
+            d.UserNotificationKindSettings.Add(new UserNotificationKindSetting { UserId = a.Id, Kind = "daily-digest", MailEnabled = true, PushEnabled = true, Version = 1, ChangedAt = 1 }); // aだけがプッシュをオン（bは行なし＝メールだけ）
+            await d.SaveChangesAsync();
+        });
+        var mail = new FakeMailSender { IncludeDigest = true }; var w = e.NewWorker(mail: mail);
+        e.Clock.Now = At0800; await Run(e, w);
+        var rows = await e.Db(d => d.NoticeDeliveries.AsNoTracking().Where(r => r.Kind == "daily-digest").ToListAsync());
+        Check(rows.Count == 1 && rows[0].UserId == a.Id && rows[0].Channel == NoticeDeliveryPlanner.Push, "プッシュはオンにした人だけ（メールの行は作らない）");
+        Check(await e.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.Title == "日次ダイジェストができました" && m.UserId == a.Id)) == 1 && await e.Db(d => d.Messages.AsNoTracking().CountAsync(m => m.Title == "日次ダイジェストができました" && m.UserId == b.Id)) == 0, "受信箱にも固定の知らせを載せる（オンにした人だけ）");
+        Check((await Mails(e)).Count == 3 && (await Mails(e)).Any(m => m.UserId == b.Id), "メールは従来どおり、行のない人（既定）にも届く");
+        Check(!rows.Any(r => r.Kind != "daily-digest") && !(await e.Db(d => d.Messages.AsNoTracking().Where(m => m.Title == "日次ダイジェストができました").Select(m => m.Title + m.Body).ToListAsync())).Any(t => t.Contains("合成")), "プッシュ・受信箱に件数・イベント名を載せない");
+        e.Clock.Advance(TimeSpan.FromHours(2)); await Run(e, w);
+        Check(await e.Db(d => d.NoticeDeliveries.CountAsync(r => r.Kind == "daily-digest")) == 1, "同じ日の以後の周期では増えない");
+    }
 
     // ---- 文面 ----
     static async Task ComposeAsync()
