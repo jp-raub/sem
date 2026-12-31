@@ -82,7 +82,7 @@
         "EventQrOperation"
       ],
       "output": "Models/Core/EventParticipantQr.cs",
-      "outputSha256": "aec5ee54c49f2ce0a5518c666040ce14397fbb00395a748f47f5f822effdbf7b"
+      "outputSha256": "99fbfd74e2d4516de483ff0e14b26fcd2a52dd6daf7832f45124dfb5325c53ba"
     },
     {
       "source": "Core/EventPhase.cs",
@@ -363,7 +363,7 @@
     {
       "path": "Data/ApplicationDbContext.cs",
       "source": "Data/ApplicationDbContext.cs",
-      "sha256": "af733736bd9775bf1f657ba5dbe3d4f5afe00588fda34f155de2c849710280a1"
+      "sha256": "116b68189247e802571d0cc8e76819d08e1947927580e60628d8ba7225ec2c03"
     },
     {
       "path": "Data/Migrations/00000000000000_CreateIdentitySchema.Designer.cs",
@@ -868,7 +868,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "00b8b1666f80eb6da5855c1f1d64573ba6562b5d4c75d18b357e9bdb97a8ffde"
+      "sha256": "182595db68fba4733e96694d7d49d78adf6ff7465d51c791f9617f05365b93e4"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1214,6 +1214,16 @@
       "path": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
       "source": "Data/Migrations/20261231063548_AddRegistrationMailItems.Designer.cs",
       "sha256": "9538f9515aa24a399e86c5a66305877f7fd336d4b2f4eff32c28f0950b9567e8"
+    },
+    {
+      "path": "Data/Migrations/20261231192201_AddCheckinShortCode.cs",
+      "source": "Data/Migrations/20261231192201_AddCheckinShortCode.cs",
+      "sha256": "f3fd190ab4209aefcfe8d7d03cc6478aaf6aad39c6226531227c21108d8993de"
+    },
+    {
+      "path": "Data/Migrations/20261231192201_AddCheckinShortCode.Designer.cs",
+      "source": "Data/Migrations/20261231192201_AddCheckinShortCode.Designer.cs",
+      "sha256": "aec82f234a31afcdb6f7ea9f306ce103c3fdb69b8282b4c361fb8d81f069a36c"
     }
   ],
   "migrationIds": [
@@ -1299,7 +1309,8 @@
     "20261230180916_AddNoticeDeliveries",
     "20261230235318_AddAccountMailSchema",
     "20261231031224_AddEventPhaseNotices",
-    "20261231063548_AddRegistrationMailItems"
+    "20261231063548_AddRegistrationMailItems",
+    "20261231192201_AddCheckinShortCode"
   ],
   "postBaselineChanges": [
     {
@@ -1814,6 +1825,18 @@
       ],
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
+        "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231192201_AddCheckinShortCode",
+      "reason": "受付コード（8桁の数字。QRQ23）で、QRが読み取れないときに管理者がコードで受付できるようにするため。コードは受付QRのトークンから導く（保存はハッシュだけ）ので、受付QRの表 EventParticipantQrs へ NULL可のハッシュ列を足す。コードの導入前に発行した行は NULL のままで、QRの再発行でコードが付く。既存の列・行は変えず、動作も変えない（コードを使う処理は同じPRのサービスと画面）。",
+      "added": [
+        "EventParticipantQrs.ShortCodeHash（TEXT・NULL可。受付コードのハッシュ。CHECK：NULL または64桁）。一意索引 (EventId, ShortCodeHash)（SQLiteはNULLを重複扱いしないので、コードのない行は複数あってよい）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/EventParticipantQr.cs",
         "Data/ApplicationDbContext.cs"
       ],
       "appliedMigrationsUnchanged": true

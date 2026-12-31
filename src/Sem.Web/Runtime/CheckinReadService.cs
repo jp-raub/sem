@@ -62,7 +62,10 @@ public sealed class CheckinReadService(ApplicationDbContext db, TimeProvider clo
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    public async Task<CheckinReadResult> RecordAsync(AccountPasskeySession s, string eventId, string operationId, string token, CancellationToken ct)
+    public Task<CheckinReadResult> RecordAsync(AccountPasskeySession s, string eventId, string operationId, string token, CancellationToken ct) => RecordAsync(s, eventId, operationId, token, false, ct);
+
+    /// <summary><paramref name="credential"/> は、QRのトークン（43文字）か、受付コード（8桁。<paramref name="isCode"/>）。どちらも同じ受付QRの行を引き、同じ読取りとして記録する。</summary>
+    public async Task<CheckinReadResult> RecordAsync(AccountPasskeySession s, string eventId, string operationId, string credential, bool isCode, CancellationToken ct)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
@@ -72,7 +75,7 @@ public sealed class CheckinReadService(ApplicationDbContext db, TimeProvider clo
             await using var scope = await db.Database.UseTransactionAsync(transaction, ct);
             try
             {
-                var result = await RecordCoreAsync(s, eventId, operationId, token, ct);
+                var result = await RecordCoreAsync(s, eventId, operationId, credential, isCode, ct);
                 await transaction.CommitAsync(ct);
                 return result;
             }
@@ -87,17 +90,18 @@ public sealed class CheckinReadService(ApplicationDbContext db, TimeProvider clo
         finally { db.ChangeTracker.Clear(); await db.Database.CloseConnectionAsync(); }
     }
 
-    async Task<CheckinReadResult> RecordCoreAsync(AccountPasskeySession s, string eventId, string operationId, string token, CancellationToken ct)
+    async Task<CheckinReadResult> RecordCoreAsync(AccountPasskeySession s, string eventId, string operationId, string credential, bool isCode, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var (status, e, actorName) = await AuthorizeCoreAsync(s, eventId, ct);
         if (status != CheckinReadStatus.Ok) throw new Abort(new(status));
         var me = s.UserId;
-        var tokenHash = CheckinQrService.HashOf(token);
+        // 資格情報のハッシュ。トークンは従来どおり（冪等の照合も同じ形）。受付コードはイベントごとに別のハッシュで、要求の形にも "code|" を足して区別する。
+        var tokenHash = isCode ? CheckinQrService.HashOfCode(eventId, credential) : CheckinQrService.HashOf(credential);
 
         // 冪等：同じ（操作者, イベント, operationId）の記録があれば、同じQRのときだけ元の読取を返す（別内容は409 operationId）。
         var operationKey = KeyPrefix + H(me + "|" + eventId + "|" + operationId);
-        var requestHash = AuthenticationSession.Hash("read|" + tokenHash);
+        var requestHash = AuthenticationSession.Hash((isCode ? "read|code|" : "read|") + tokenHash);
         var previous = await db.EventQrOperations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == operationKey, ct);
         if (previous is not null)
         {
@@ -110,7 +114,7 @@ public sealed class CheckinReadService(ApplicationDbContext db, TimeProvider clo
         }
 
         // 受付QRの検索（このイベントの行だけ）。行なし・別イベント・旧版（再発行でハッシュが置換済み）は区別しない。
-        var qr = await db.EventParticipantQrs.AsNoTracking().Where(q => q.TokenHash == tokenHash && q.EventId == eventId)
+        var qr = await db.EventParticipantQrs.AsNoTracking().Where(q => q.EventId == eventId && (isCode ? q.ShortCodeHash == tokenHash : q.TokenHash == tokenHash))
             .Select(q => new { q.UserId, q.RowVersion }).SingleOrDefaultAsync(ct);
         if (qr is null || CheckinQrService.ExpiryOf(e!.ScheduledDate) is not { } expiry || now > expiry) throw new Abort(new(CheckinReadStatus.InvalidQr));
         var holder = qr.UserId;

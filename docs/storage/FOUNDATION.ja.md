@@ -439,3 +439,13 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 主キー `Id`。`EventId`（`SessionEvents`）・`UserId`（`AspNetUsers`）・`OperationId`（NULL可。`RegistrationOperations`）はいずれもFK・Restrict。`Kind` は CHECK（SpectatorConfirmed／SpectatorWaiting／SpectatorReleased／ReleaseRequested）。宛先・イベント名は `ProtectedPayload`（Data Protection）にだけ置く。
 - この変更は表を足すだけで、動作は変えない。積む・まとめる・送る処理は後続のPR（migrationなし）。イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`。
+
+### 受付コード（migration `AddCheckinShortCode`）
+
+有効migrationは**84件**（直前は `AddRegistrationMailItems`）。**表 `EventParticipantQrs` へ、NULL可の列 `ShortCodeHash` を足すだけ**（既存の列・行は変更しない）。決定はQRQ23（短い受付コードを足す）。
+
+- QRが読み取れないとき、管理者が8桁の数字で受付できるようにするためのコード。コードは受付QRのトークンから導き（HMAC-SHA256）、保存は `ShortCodeHash`（SHA-256のハッシュ。CHECK：NULLまたは64桁）だけ。平文は保存しない。
+- 一意索引 `(EventId, ShortCodeHash)`。コードはイベントごとに引き、同じイベントで同じコードが2行に付かない（SQLiteはNULLを重複扱いしないので、コードのない行は複数あってよい）。
+- 適用前に発行したQRはコードなし（NULL）のまま。本人がQRを再発行するとコードが付く。再発行で旧コードは使えなくなる。
+- CHECKの追加で SQLite は `EventParticipantQrs` を作り直す（既存の列・行・索引は保つ）。認証表は変えない。区分は manual。イベントのロールバックでは、受付QRの扱いは従来どおり。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`tests/Sem.Reception.Checks`（`CheckinCodeChecks`）、`scripts/storage-source-checks.py`。
