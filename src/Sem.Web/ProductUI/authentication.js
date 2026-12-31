@@ -125,7 +125,7 @@
    ...svc('#/admin/presets','イベントのプリセット設定',[['parts','演奏パート'],['phases','フェーズ'],['timetable','タイムテーブル'],['questions','イベント設問'],['checkin','チェックイン項目']]),
    ...svc('#/admin/notifications','通知設定',[['push','プッシュ通知'],['mail-server','メールの送信サーバー'],['user-messages','ユーザー向け通知内容'],['admin-messages','管理者向け通知内容'],['signature','メール通知の署名']]),
    ...svc('#/admin/accounts','ユーザー管理',[['users','ユーザー一覧'],['invitations','招待管理']]),
-   ...svc('#/admin/history','履歴',[['operations','操作履歴'],['audit','監査履歴']]),
+   ...svc('#/admin/history','履歴',[['operations','操作履歴'],['audit','監査履歴'],['delivery','通知メール送信履歴']]),
    ...svc('#/admin/backups','バックアップ管理',[['settings','バックアップ設定'],['list','バックアップ一覧']])]});
   if(person.isAdmin||person.managesEvents)groups.push({t:'承認待ちボックス',open:is(/^#\/admin\/approvals/),href:'#/admin/approvals',count:true,items:[]});
   return groups;
