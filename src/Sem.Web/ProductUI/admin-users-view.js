@@ -1920,8 +1920,8 @@ window.SemApprovalsView=(()=>{
  const DAY=86400000;
  const KINDS={deletion:'アカウントの削除',recovery:'履歴の引き継ぎ（復旧）',invitation:'招待リンクの依頼',selfRelease:'登録の取り消しの申請'};
  let gen=0,ctl=null,countCtl=null;
- const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/[A-Za-z0-9-]{1,128}$/.test(hash);
- const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/([A-Za-z0-9-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
+ const route=hash=>hash===BASE||/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/[A-Za-z0-9:-]{1,128}$/.test(hash);
+ const target=hash=>{const m=/^#\/admin\/approvals\/(deletion|recovery|invitation|selfRelease)\/([A-Za-z0-9:-]{1,128})$/.exec(hash);return m?{kind:m[1],id:m[2]}:null;};
  const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(v!==undefined)e.setAttribute(k,v);}for(const k of kids)if(k)e.append(k);return e;};
  const str=(v,n)=>typeof v==='string'&&v.length<=n;
  const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
