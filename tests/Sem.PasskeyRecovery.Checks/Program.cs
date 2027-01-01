@@ -357,7 +357,10 @@ await using (var h = await Harness.StartAsync())
     Check(mail.MessageId == SemMessageId.For("passkey-recovery", op.Id + ":" + (op.RowVersion)) && mail.Body.Contains("復旧が開始されました") && !mail.Body.Contains(admin.Email) && !mail.Body.Contains("合成の復旧理由") && !mail.Body.Contains(admin.Id), "Message-ID・開始した事実を含み、管理者の名前・理由・IDを含めない");
     var audit = await h.Db(d => d.PasskeyRecoveryAudits.AsNoTracking().SingleAsync());
     Check(audit.Action == "RecoveryStarted" && audit.ActorType == "Administrator" && audit.AdminId == admin.Id && audit.ActorId == admin.Id && audit.BackupId is null && audit.OperationId == op.Id && audit.TargetUserId == t.Id && audit.Reason == "合成の復旧理由" && audit.At == h.Clock.Unix, "監査行（Action・操作者の区別つき）が同じトランザクションで入る");
-    Check(await h.Db(d => d.Audits.CountAsync()) == 0 && await h.Db(d => d.PasskeyRecoveryMails.CountAsync()) == 0, "汎用のAuditsにも、PasskeyRecoveryMails（送信worker用）にも書かない");
+    var startRows = await h.Db(d => d.Audits.AsNoTracking().ToListAsync());
+    Check(startRows.Count == 1 && startRows[0].Action == PasskeyRecoveryService.StartedAuditAction && startRows[0].ActorId == admin.Id && startRows[0].EntityId == "recovery:" + op.Id
+          && startRows[0].Detail!.Contains(t.Id) && (t.Email is null || !startRows[0].Detail!.Contains(t.Email)) && !startRows[0].Detail!.Contains("合成の復旧理由"), "開始は操作の履歴（Audits）へ1行（操作者・対象・復旧の操作ID。理由・メールは入れない）");
+    Check(await h.Db(d => d.PasskeyRecoveryMails.CountAsync()) == 0, "PasskeyRecoveryMails（送信worker用）には書かない");
     var rate = await h.Db(d => d.PasskeyRecoveryRateStates.AsNoTracking().SingleAsync(x => x.UserId == t.Id && x.Purpose == "Recovery"));
     Check(JsonSerializer.Deserialize<long[]>(rate.SendTimes)!.SequenceEqual([h.Clock.Unix]), "対象ごとの送信回数が1回記録される");
     // 復旧中のアカウントは入れない

@@ -323,6 +323,12 @@ public sealed class PasskeyRecoveryService(
                     OperationId = id, AdminId = s.UserId, ActorType = "Administrator", ActorId = s.UserId, BackupId = null, TargetUserId = t.Id,
                     Action = "RecoveryStarted", Reason = reason, At = now
                 });
+                // 操作の履歴（Audits）へも1行。理由・メール・トークンは入れない（復旧専用の記録には従来どおり理由を残す）。
+                db.Audits.Add(new Audit
+                {
+                    ActorId = s.UserId, Action = StartedAuditAction, EntityId = "recovery:" + id, At = now,
+                    Detail = "パスキー復旧の開始（対象：" + t.Id + "。対象のアカウントは復旧が終わるまで停止）"
+                });
                 await db.SaveChangesAsync(ct);
                 operationId = id; address = t.Email;
                 view = new RecoveryOperationView(id, t.Id, "Administrator", "Pending", At(now), At(expires), false);
@@ -433,6 +439,10 @@ public sealed class PasskeyRecoveryService(
 
     /// <summary>操作の履歴（Audits）へ書く取消の操作名。Sem.Web の OperationHistoryCatalog が表示名を持つ。</summary>
     public const string CancelledAuditAction = "PasskeyRecoveryCancelled";
+
+    /// <summary>復旧の開始（管理者の操作）と完了（本人の操作）も操作の履歴へ書く。完了は <see cref="PasskeyRecoveryCompletionService"/> が書く。</summary>
+    public const string StartedAuditAction = "PasskeyRecoveryStarted";
+    public const string CompletedAuditAction = "PasskeyRecoveryCompleted";
 
     // ---- メール ----------------------------------------------------------------------------
 
