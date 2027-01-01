@@ -9,7 +9,7 @@ using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
-public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed, Throttled, ReceptionExists, ReauthFailed, Changed, Conflict, ChecksInvalid, TooManyUsers }
+public enum SnapshotStatus { Ok, Unauthorized, NotFound, Disabled, Unavailable, Busy, OperationConflict, Incompatible, Failed, Throttled, ReceptionExists, PublishedHidden, ReauthFailed, Changed, Conflict, ChecksInvalid, TooManyUsers }
 
 /// <summary>1件の表示用の値。パス・ディレクトリ名は持たない。<see cref="At"/> はUNIX秒。<see cref="TakenBy"/> は現在の表示名（自動・不明は null）。</summary>
 public sealed record SnapshotItem(string SnapshotId, string Kind, long At, bool Restorable, string? Reason, string? TakenBy, long Bytes);
@@ -315,6 +315,8 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             }
             // Q30=C：受付（チェックイン）の記録が1件でもあれば、再認証を消費する前に拒否する。
             if (await db.EventReceptions.AsNoTracking().AnyAsync(r => r.EventId == eventId, ct)) return new(SnapshotStatus.ReceptionExists, "reception-exists");
+            // 公開済みのイベントを非表示へ戻す状態へは戻さない（再認証を消費する前に拒否する）。
+            if (Settings is { } hs && OperatingSystem.IsLinux() && await Task.Run(() => EventSnapshotStore.Find(hs.Directory, eventId, req.SnapshotId), ct) is { } pe && await WouldHidePublishedAsync(pe, eventId, ct)) return new(SnapshotStatus.PublishedHidden, "published-hidden");
             // 8：失敗ロック。9：再認証の消費・検証（成功してから先へ進む。失敗は理由を区別せず数える）。
             var gate = services.GetRequiredService<EventRollbackReauthLock>();
             var now = clock.GetUtcNow();
@@ -355,6 +357,47 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
         }
     }
 
+
+    /// <summary>
+    /// 公開済みのイベントを、ロールバックで非表示へ戻さない（QNT40補足・QTT13）。いまの有効フェーズが非表示でなく、スナップショットの状態（フェーズ・手動上書き・開催日時）を
+    /// いまの時刻で判定すると非表示になるなら拒否する。すでに非表示のイベントは対象外。判定できない（行がない・読めない）ときは、ここでは拒否せず実行側の検査に任せる。
+    /// </summary>
+    async Task<bool> WouldHidePublishedAsync(EventSnapshotEntry entry, string eventId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var live = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).SingleOrDefaultAsync(e => e.Id == eventId, ct);
+        if (live is null || EventListReader.Effective(live, now) is not { } liveEffective || liveEffective.Kind == "Hidden") return false;
+        var restored = await Task.Run(() => ReadSnapshotEvent(entry.FilePath, eventId), ct);
+        return restored is not null && EventListReader.Effective(restored, now) is { Kind: "Hidden" };
+    }
+    static SessionEvent? ReadSnapshotEvent(string file, string eventId)
+    {
+        try
+        {
+            if (new FileInfo(file).LinkTarget is not null) return null;
+            using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = new Uri(file).AbsoluteUri, Mode = SqliteOpenMode.ReadOnly, ForeignKeys = false }.ToString());
+            c.Open();
+            SessionEvent? e = null;
+            using (var q = c.CreateCommand())
+            {
+                q.CommandText = "SELECT \"Id\", \"ScheduledDate\", \"PlannedEndAt\", \"ManualPhaseOverride\" FROM \"SessionEvents\" WHERE \"Id\" = $e";
+                q.Parameters.AddWithValue("$e", eventId);
+                using var r = q.ExecuteReader();
+                if (r.Read()) e = new SessionEvent { Id = r.GetString(0), ScheduledDate = r.GetString(1), PlannedEndAt = r.IsDBNull(2) ? null : r.GetString(2), ManualPhaseOverride = r.GetInt64(3) != 0 };
+            }
+            if (e is null) return null;
+            using var q2 = c.CreateCommand();
+            q2.CommandText = "SELECT \"Id\", \"EventId\", \"Kind\", \"Name\", \"MaxPicks\", \"ActivateAt\", \"DeactivateAt\", \"IsActive\", \"SortOrder\", \"DeletedAt\" FROM \"Phases\" WHERE \"EventId\" = $e";
+            q2.Parameters.AddWithValue("$e", eventId);
+            using var r2 = q2.ExecuteReader();
+            while (r2.Read())
+                e.Phases.Add(new EventPhase { Id = r2.GetString(0), EventId = r2.GetString(1), Kind = r2.GetString(2), Name = r2.GetString(3), MaxPicks = (int)r2.GetInt64(4),
+                    ActivateAt = r2.IsDBNull(5) ? null : r2.GetString(5), DeactivateAt = r2.IsDBNull(6) ? null : r2.GetString(6), IsActive = r2.GetInt64(7) != 0, SortOrder = (int)r2.GetInt64(8), DeletedAt = r2.IsDBNull(9) ? null : r2.GetString(9) });
+            return e;
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException or UnauthorizedAccessException or UriFormatException) { return null; }
+    }
+
     /// <summary>ロールバックの影響プレビュー。何も保存しない（ファイル・DB・監査を書かない）。別イベントの snapshotId・存在しないIDは <c>NotFound</c>。</summary>
     public async Task<SnapshotPreviewResult> PreviewAsync(AccountPasskeySession s, string eventId, string snapshotId, CancellationToken ct)
     {
@@ -367,6 +410,7 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             if (await db.EventReceptions.AsNoTracking().AnyAsync(r => r.EventId == eventId, ct)) return new(SnapshotStatus.ReceptionExists);
             var entry = await Task.Run(() => OperatingSystem.IsLinux() ? EventSnapshotStore.Find(settings.Directory, eventId, snapshotId) : null, ct);
             if (entry is null) return new(SnapshotStatus.NotFound);
+            if (await WouldHidePublishedAsync(entry, eventId, ct)) return new(SnapshotStatus.PublishedHidden);
             var live = LiveDb();
             var result = await Task.Run(() => OperatingSystem.IsLinux() && EventSnapshotStore.VerifyFile(entry) ? EventRollbackPreview.Compute(entry, live, eventId) : new RollbackPreviewResult("failed"), ct);
             if (result.Status == "incompatible") return new(SnapshotStatus.Incompatible);

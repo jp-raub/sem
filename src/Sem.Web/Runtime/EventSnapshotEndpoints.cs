@@ -33,6 +33,7 @@ public static class EventSnapshotEndpoints
     const string Disabled = "バックアップ先が設定されていません。";
     const string Unavailable = "バックアップ先を使用できません。";
     const string OperationConflict = "この操作番号は別の内容で使用済みです。開き直してください。";
+    const string PublishedHidden = "このスナップショットの時点では、イベントは非表示でした。一度公開したイベントは非表示へ戻せないため、ロールバックできません。";
     const string Incompatible = "このスナップショットは、取ったあとに保存の形が変わったため戻せません。";
     const string ReceptionExists = "このイベントには受付（チェックイン）の記録があるため、ロールバックできません。";
     const string Reauthentication = "パスキーの再認証を確認できませんでした。もう一度お試しください。";
@@ -202,6 +203,7 @@ public static class EventSnapshotEndpoints
             case SnapshotStatus.Unauthorized: case SnapshotStatus.NotFound: await Reject(c, r.Status); break;
             case SnapshotStatus.Incompatible: await Write(c, StatusCodes.Status409Conflict, new { error = Incompatible, code = "incompatible" }); break;
             case SnapshotStatus.ReceptionExists: await Write(c, StatusCodes.Status409Conflict, new { error = ReceptionExists, code = "reception-exists" }); break; // Q30=C
+            case SnapshotStatus.PublishedHidden: await Write(c, StatusCodes.Status409Conflict, new { error = PublishedHidden, code = "published-hidden" }); break;
             case SnapshotStatus.Disabled: await Write(c, StatusCodes.Status503ServiceUnavailable, new { error = Disabled, code = "disabled" }); break;
             default: await Error(c, StatusCodes.Status500InternalServerError, Failed); break;
         }
@@ -259,6 +261,7 @@ public static class EventSnapshotEndpoints
             case SnapshotStatus.OperationConflict: await Write(c, StatusCodes.Status409Conflict, new { error = OperationConflict, code = "operationId" }); break;
             case SnapshotStatus.Incompatible: await Write(c, StatusCodes.Status409Conflict, new { error = Incompatible, code = "incompatible" }); break;
             case SnapshotStatus.ReceptionExists: await Write(c, StatusCodes.Status409Conflict, new { error = ReceptionExists, code = "reception-exists" }); break;
+            case SnapshotStatus.PublishedHidden: await Write(c, StatusCodes.Status409Conflict, new { error = PublishedHidden, code = "published-hidden" }); break;
             case SnapshotStatus.Changed: await Write(c, StatusCodes.Status409Conflict, new { error = Changed, code = "changed" }); break;
             case SnapshotStatus.Conflict: await Write(c, StatusCodes.Status409Conflict, new { error = Conflict, code = "conflict" }); break;
             case SnapshotStatus.TooManyUsers: await Write(c, StatusCodes.Status409Conflict, new { error = TooManyUsers, code = "too-many-users" }); break;
