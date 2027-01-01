@@ -599,9 +599,9 @@ window.SemEventView=(()=>{
   overviewSave.busy=true;overviewNote=null;overviewPaint();
   const repaint=()=>{if(phase?.status==='ready')phasePaint();if(tt?.status==='ready')ttPaint();if(qs?.status==='ready')qsPaint();rlPaint();if(ad?.status==='ready')adPaint();overviewPaint();};
   const end=(text,error)=>{overviewSave.busy=false;overviewNote={text,error};repaint();};
-  // 送信の順序：概要（変更があれば）→フェーズ→タイムテーブル。例外（開始を終了予定より後ろへ動かすとき）だけタイムテーブルを先に送る。CSRFトークンは1回の保存の中で使い回す。
+  // 送信の順序：概要（変更があれば）→フェーズ→タイムテーブル（自動判定から手動へ切り替えつつ開催日時も変えるときだけ、フェーズを先）。例外（開始を終了予定より後ろへ動かすとき）だけタイムテーブルを先に送る。CSRFトークンは1回の保存の中で使い回す。
   const all={'概要':d&&{run:c=>overviewStep(d,c),mark:r=>{overviewSave.unknown=!!r.unknown;}},'フェーズ':p&&{run:c=>phaseStep(p,c),mark:r=>{phaseSave.unknown=!!r.unknown;}},'タイムテーブル':t&&{run:c=>ttStep(t,c),mark:r=>{ttSave.unknown=!!r.unknown;}},'設問':q&&{run:c=>qsStep(q,c),mark:r=>{qsSave.unknown=!!r.unknown;}},'登録の解除':r&&{run:c=>rlStep(r,c),mark:x=>{rlSave.unknown=!!x.unknown;}},'ヘッダー画像':h&&{run:()=>hdStep(h),mark:r=>{hdSave.unknown=!!r.unknown;}},'担当管理者':a&&{run:c=>adStep(a,c),mark:r=>{adSave.unknown=!!r.unknown;}}};
-  const order=[...(ttFirst(d,t)?['タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','ヘッダー画像','担当管理者'].filter(n=>all[n]),saved=[],cache={};let lost=false; // 設問→登録の解除→担当管理者は常に最後（例外規則でタイムテーブルを先に送るときも。自己解除で権限を失う前に他を保存する）
+  const order=[...(ttFirst(d,t)?(phaseFirst(d,p)?['タイムテーブル','フェーズ','概要']:['タイムテーブル','概要','フェーズ']):phaseFirst(d,p)?['フェーズ','概要','タイムテーブル']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','ヘッダー画像','担当管理者'].filter(n=>all[n]),saved=[],cache={};let lost=false; // 設問→登録の解除→担当管理者は常に最後（例外規則でタイムテーブルを先に送るときも。自己解除で権限を失う前に他を保存する）
   for(let i=0;i<order.length;i++){const name=order[i],r=await all[name].run(cache);
    if(r.aborted){overviewSave.busy=false;if(saved.length)options.overviewSaved?.();return;} // 送信中に破棄された（失効・移動）。結果は表示しない。
    if(r.unauthorized){overviewSave.busy=false;options.unauthorized?.();return;}
@@ -1043,6 +1043,8 @@ window.SemEventView=(()=>{
  function imClose(){const m=im;im=null;imEpoch++;if(!m)return;const d=document.querySelector('#dialog');if(d)delete d.dataset.timetableImport;document.querySelector('#modal-form')?.removeAttribute('aria-busy');const c=document.querySelector('#cancel');if(c){c.onclick=null;c.disabled=false;}const b=document.querySelector('#import-open');if(b&&!b.disabled)b.focus();}
 
  // 開始を終了予定（保存済み）より後ろへ動かす概要の保存は、先に終了予定を動かすタイムテーブルの保存が済んでいないと400になる。この組み合わせだけ、タイムテーブルを先に送る。
+ // 自動判定から手動（公開中のフェーズ）へ切り替えながら開催日時も変えるときは、フェーズを先に送る。概要を先に送ると、保存前の自動判定のまま開催日時が未来になり、「非表示へ戻る」と断られる（保存後はどちらも非表示にならない）。手動へ切り替えた後なら、開催日時の変更は手動のフェーズのまま通る。
+ const phaseFirst=(d,p)=>!!d&&!!p&&'scheduledDate' in d.edits&&p.base.mode==='auto'&&p.work.mode==='manual';
  const ttFirst=(d,t)=>!!d&&!!t&&'scheduledDate' in d.edits&&t.base.settings.plannedEndAt!==null&&Date.parse(d.edits.scheduledDate)>Date.parse(t.base.settings.plannedEndAt);
 
  // ---- イベント設問（WP13 PR②）。採用mockの「イベント設問」区画（追加・編集・使用停止／再開・並べ替え・削除・回答一覧）と設問の追加／編集モーダル（質問文・回答形式・必須回答・集計の公開・本文の公開）の最終DOMだけを使い、保存は製品API（GET .../questions/editor・POST .../questions）だけ。

@@ -718,6 +718,22 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('#after-recruitment input[value=keep]').check(); const kP = phPost(); await page.locator('#commit-edit').click(); await kP; await page.waitForTimeout(300);
  check(phEvt(createdId).ViewAfterRecruitment === 0 && JSON.parse(phBodies[phBodies.length - 1]).viewAfterRecruitment === false, '「維持」へ戻せる');
 
+ // 開催日時とフェーズを同時に変える：自動判定（閲覧）の公開済みイベントで、開催日時を未来へ・フェーズを手動の募集へ。保存後はどちらも非表示にならないので、
+ // 概要を先に送って「自動判定のまま未来の開催日時＝非表示」と断られないよう、この向きだけフェーズを先に送る。
+ await phEnter(createdId); await phNew({ Name: '公開維持用', MaxPicks: '1' });
+ const pfP = phPost(); await page.locator('#commit-edit').click(); await pfP; await page.waitForTimeout(300);
+ check(phEvt(createdId).ManualPhaseOverride === 0 && phEvt(createdId).PhaseKind === 'View' && phEvt(createdId).ScheduledDate.startsWith('2001-'), '（前提）自動判定で閲覧が有効・開催日時は過去・期間指定なしのカスタムがある');
+ await ovOpen(); await ovFill({ ScheduledDate: '2099/01/01 10:00', OpensAt: '2099/01/01 09:00' }); await ovApply();
+ await phRadio('公開維持用').click();
+ const pfW0 = writes.length; await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('概要を保存しました') && document.querySelector('#edit-status').textContent.includes('フェーズを保存しました'));
+ const pfSeq = writes.slice(pfW0).filter(w => /\/(overview|phases)$/.test(w));
+ check(pfSeq.length === 2 && /phases$/.test(pfSeq[0]) && /overview$/.test(pfSeq[1]) && phEvt(createdId).ManualPhaseOverride === 1 && phActive(createdId).length === 1 && phActive(createdId)[0].Name === '公開維持用' && phEvt(createdId).ScheduledDate.startsWith('2099-'),
+  '自動判定（閲覧）から手動の募集へ切り替えつつ開催日時を未来へ変える同時保存は、フェーズを先に送り、どちらも保存できる（公開済みが非表示に戻るとは判定されない）');
+ sql.prepare("UPDATE SessionEvents SET ScheduledDate = '2001-01-01T00:00:00.000Z', OpensAt = NULL, ManualPhaseOverride = 0, PhaseKind = 'View' WHERE Id = ?").run(createdId);
+ sql.prepare("UPDATE Phases SET IsActive = CASE WHEN Kind = 'View' THEN 1 ELSE 0 END WHERE EventId = ?").run(createdId);
+ sql.prepare("DELETE FROM Phases WHERE EventId = ? AND Name = '公開維持用'").run(createdId);
+
  // 19) 固定mockとフェーズ区画・作成モーダルの骨格・採用スタイルが一致（4幅のうち2幅）
  await phEnter(createdId); await phNew({ Name: '比較用', MaxPicks: '1' }); // 配色の無いイベント（イベント層の配色は固定mockの既定と異なるため）
  await reference.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reference.reload(); await reference.waitForSelector('#login-form');
