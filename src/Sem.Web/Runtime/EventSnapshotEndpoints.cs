@@ -224,7 +224,7 @@ public static class EventSnapshotEndpoints
         catch (SnapshotInputException e) { await WriteInvalid(c, e.Code); return; }
         catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
         // 通知が無い期間は実行系を無効にする（不明イベントと同じ404。存在を出さない）。
-        if (!o.EventRollbackExecuteEnabled) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+        if (!o.EventRollbackAllowed(id)) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
         var r = await service.RollbackAsync(session, id, input, c.RequestAborted);
         switch (r.Status)
         {
@@ -284,7 +284,7 @@ public static class EventSnapshotEndpoints
         catch (SnapshotInputException e) { await WriteInvalid(c, e.Code); return; }
         catch (InvalidOperationException) { await WriteInvalid(c, "body"); return; }
         // 通知が無い期間は実行系を無効にする（不明イベントと同じ404。存在を出さない）。
-        if (!o.EventRollbackExecuteEnabled) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
+        if (!o.EventRollbackAllowed(id)) { await Error(c, StatusCodes.Status404NotFound, NotFound); return; }
         var now = c.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
         var gate = c.RequestServices.GetRequiredService<EventRollbackReauthLock>();
         var r = await service.RollbackReauthOptionsAsync(session, id, input, () => gate.IsLocked(session.UserId, now), c.RequestAborted);
