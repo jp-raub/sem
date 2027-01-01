@@ -20,7 +20,7 @@
 
 ## 「実行が無効」の扱い
 
-**有効にする手段（QRQ18＝A。2026-12-31）**：既定は無効のまま。運用者が環境変数で有効にする。`SEM_EVENT_ROLLBACK=1` は全イベントで有効、`SEM_EVENT_ROLLBACK_EVENTS=<イベントID>,<イベントID>`（英数字・`-`・`_`、64文字以下、20件まで）は指定したイベントだけ有効（IDを指定すると `SEM_EVENT_ROLLBACK=1` を併せて付けても、そのイベント以外は無効）。無効のイベントは、これまでと同じ不明イベントの404を返す（実行の有無は出さない）。公開版では、検証用イベントのIDだけを指定して確認を終えてから、全イベントでの有効化を判断する（手順：`/mnt/project-files/rollback/rollback-verification-plan-2026-12-31.md`）。
+**有効にする手段（QRQ18＝A。2026-12-31）**：既定は無効のまま。運用者が環境変数で有効にする。`SEM_EVENT_ROLLBACK=1` は全イベントで有効、`SEM_EVENT_ROLLBACK_EVENTS=<イベントID>,<イベントID>`（英数字・`-`・`_`、64文字以下、20件まで）は指定したイベントだけ有効（IDを指定すると `SEM_EVENT_ROLLBACK=1` を併せて付けても、そのイベント以外は無効）。無効のイベントは、これまでと同じ不明イベントの404を返す（実行の有無は出さない）。NASでの切替は `scripts/ops/event-rollback-switch.sh`（確認／`--enable --event <ID>`／`--disable`。`SEM_SHEET_IMPORT` の切替と同じ作りで、更新役の停止・退避・作り直し・失敗時の復旧を行う。検査は `scripts/ops/event_rollback_switch_checks.py`）。公開版では、検証用イベントのIDだけを指定して確認を終えてから、全イベントでの有効化を判断する（手順：`/mnt/project-files/rollback/rollback-verification-plan-2026-12-31.md`）。
 
 実行系（再認証のoptionsと実行）は `EventRollbackExecuteEnabled`（既定 false）の間、権限があっても不明イベントと同じ404を返す。画面はこの404を、失敗や成功ではなく「ロールバックは現在無効（または権限なし）。何も実行していません」と表示し、実行ボタンを無効にする。事前に有効かどうかを知る専用の応答は無いため、**検知は実行ボタンを押した時点**（再認証のoptionsが404）。区画の注記で「実行が有効なときだけ行える」ことを先に示す。
 
