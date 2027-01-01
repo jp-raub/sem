@@ -651,9 +651,11 @@ window.SemEventView=(()=>{
   const d=document.querySelector('#dialog');if(d?.open&&d.dataset.phaseEditor==='true')d.close();}
  // 取得し直した最新（nb）へ、旧下書きの変更だけを重ねる（編集した既存・新規・削除・手動／自動の選択）。存在しない対象は落とす。
  function phaseRebase(ob,ow,nb){const w=phaseFromBase(nb),o=phaseFromBase(ob),sig=c=>JSON.stringify([c.name,c.maxPicks,c.activateAt,c.deactivateAt]),ref=x=>x.mode+'|'+(x.active?x.active.type+':'+x.active.value:'');
-  for(const c of ow.custom){if(!c.id){w.custom.push({...c});continue;}const before=o.custom.find(x=>x.id===c.id),target=w.custom.find(x=>x.id===c.id);if(target&&before&&sig(before)!==sig(c))Object.assign(target,{name:c.name,maxPicks:c.maxPicks,activateAt:c.activateAt,deactivateAt:c.deactivateAt});}
+  for(const c of ow.custom){if(!c.id){w.custom.push({...c});continue;}const before=o.custom.find(x=>x.id===c.id),target=w.custom.find(x=>x.id===c.id);
+   if(!target&&before&&sig(before)!==sig(c))(w.lostEdits||(w.lostEdits=[])).push(c.name||before.name); // ほかの人が削除したフェーズへの編集は、削除を優先して反映しない（名前を知らせる）
+   if(target&&before&&sig(before)!==sig(c))for(const k of ['name','maxPicks','activateAt','deactivateAt'])if(before[k]!==c[k])target[k]=c[k];} // 自分が変えた項目だけ重ねる
   for(const id of ow.deleted){const i=w.custom.findIndex(x=>x.id===id);if(i>=0){w.custom.splice(i,1);w.deleted.push(id);}}
-  if(ref(o)!==ref(ow)){if(ow.mode==='auto'){w.mode='auto';w.active=null;}else{const a=ow.active,exists=a&&(a.type==='key'?w.custom.some(x=>x.key===a.value):nb.phases.some(p=>p.id===a.value)&&!w.deleted.includes(a.value));if(exists){w.mode='manual';w.active=a;}}}
+  if(ref(o)!==ref(ow)){if(ow.mode==='auto'){w.mode='auto';w.active=null;}else{const a=ow.active,exists=a&&(a.type==='key'?w.custom.some(x=>x.key===a.value):nb.phases.some(p=>p.id===a.value)&&!w.deleted.includes(a.value));if(exists){w.mode='manual';w.active=a;}else(w.lostEdits||(w.lostEdits=[])).push('有効フェーズの選択');}}
   if(o.view!==ow.view)w.view=ow.view;
   return w;}
  // 参加者表の回答（管理者のみ）。名前を押したときだけ、管理者用の回答一覧API（閲覧は監査に残る。10分内の再取得は増えない）を1回呼ぶ。メモリだけに持つ。
@@ -673,7 +675,7 @@ window.SemEventView=(()=>{
    if(r.status===401){phaseOptions?.unauthorized?.();return;}
    if(!r.ok){if(!keep){s.status='error';s.error=r.status===403||r.status===404?'フェーズ設定を表示できません。イベントがないか、管理権限がなくなった可能性があります。':'フェーズ設定を読み込めませんでした。';phasePaint();}else if(!quiet){overviewNote={text:'最新のフェーズ設定を取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}return;}
    const text=await r.text();if(text.length>1048576)throw Error('phase');const v=JSON.parse(text);if(!live())return;if(!phaseValid(v))throw Error('phase');
-   if(keep&&s.work){s.work=phaseRebase(s.base,s.work,v);s.base=v;s.conflict=false;if(!quiet)overviewNote={text:'最新のフェーズ設定を取得し、下書きを重ねました。内容を確認してから保存してください。',error:false};}else{s.base=v;s.work=phaseFromBase(v);}
+   if(keep&&s.work){s.work=phaseRebase(s.base,s.work,v);s.base=v;s.conflict=false;const lost=s.work.lostEdits||[];delete s.work.lostEdits;if(!quiet)overviewNote={text:'最新のフェーズ設定を取得し、下書きを重ねました。'+(lost.length?'ほかの人が削除した対象への編集は反映していません：'+lost.slice(0,5).map(x=>'「'+x+'」').join('')+(lost.length>5?'ほか'+(lost.length-5)+'件':'')+'。必要なら選び直してください。':'')+'内容を確認してから保存してください。',error:!!lost.length};}else{s.base=v;s.work=phaseFromBase(v);}
    s.status='ready';phasePaint();
   }catch{if(!live())return;if(!keep){s.status='error';s.error='フェーズ設定を読み込めませんでした。';phasePaint();}else if(!quiet){overviewNote={text:'最新のフェーズ設定を取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}}}
  function phaseInner(){const s=phase,esc=phaseOptions.esc;
@@ -1078,8 +1080,10 @@ window.SemEventView=(()=>{
   const d=document.querySelector('#dialog');if(d?.open&&d.dataset.questionEditor==='true')d.close();}
  // 取得し直した最新（nb）へ、旧下書き（ow。旧base＝ob）の変更だけを重ねる（編集した既存・新規・削除・並び順）。存在しない対象は落とし、回答が付いた設問の削除は取り消す。
  function qsRebase(ob,ow,nb){const w=qsFromBase(nb),o=qsFromBase(ob),sig=q=>JSON.stringify([q.text,q.required,q.disabled,q.public,q.publicText]);
-  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);if(target&&before&&sig(before)!==sig(q))Object.assign(target,{text:q.text,required:q.required,disabled:q.disabled,public:q.public,publicText:target.type==='Text'&&q.publicText});}
-  for(const id of ow.deleted){const i=w.questions.findIndex(x=>x.id===id);if(i>=0&&!w.questions[i].hasAnswers){w.questions.splice(i,1);w.deleted.push(id);}}
+  for(const q of ow.questions){if(!q.id)continue;const before=o.questions.find(x=>x.id===q.id),target=w.questions.find(x=>x.id===q.id);
+   if(!target&&before&&sig(before)!==sig(q))(w.lostEdits||(w.lostEdits=[])).push(q.text||before.text); // ほかの人が削除した設問への編集は、削除を優先して反映しない（設問文を知らせる）
+   if(target&&before&&sig(before)!==sig(q)){for(const k of ['text','required','disabled','public'])if(before[k]!==q[k])target[k]=q[k];if(before.publicText!==q.publicText)target.publicText=target.type==='Text'&&q.publicText;}} // 自分が変えた項目だけ重ねる
+  for(const id of ow.deleted){const i=w.questions.findIndex(x=>x.id===id);if(i>=0&&!w.questions[i].hasAnswers){w.questions.splice(i,1);w.deleted.push(id);}else if(i>=0)(w.lostEdits||(w.lostEdits=[])).push((o.questions.find(x=>x.id===id)?.text||'設問')+'の削除（回答が付いたため）');}
   const kept=ow.questions.filter(q=>q.id&&w.questions.some(x=>x.id===q.id)).map(q=>q.id),was=o.questions.filter(q=>kept.includes(q.id)).map(q=>q.id);
   if(JSON.stringify(kept)!==JSON.stringify(was)){const rank=new Map(kept.map((id,i)=>[id,i])),mine=w.questions.filter(q=>rank.has(q.id)).sort((a,b)=>rank.get(a.id)-rank.get(b.id)),others=w.questions.filter(q=>!rank.has(q.id));w.questions=[...mine,...others];}
   ow.questions.forEach((q,i)=>{if(q.id)return;const prev=ow.questions[i-1],at=prev?w.questions.findIndex(x=>qsRef(x)===qsRef(prev)):-1;w.questions.splice(at>=0?at+1:(prev?w.questions.length:0),0,{...q});});
@@ -1094,7 +1098,7 @@ window.SemEventView=(()=>{
    if(r.status===401){qsOptions?.unauthorized?.();return;}
    if(!r.ok){if(!keep){s.status='error';s.error=r.status===403||r.status===404?'イベント設問の編集内容を表示できません。イベントがないか、管理権限がなくなった可能性があります。':'イベント設問の編集内容を読み込めませんでした。';qsPaint();}else if(!quiet){overviewNote={text:'最新の設問を取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}return;}
    const text=await r.text();if(text.length>1048576)throw Error('questions');const v=JSON.parse(text);if(!live())return;if(!qsValid(v)){if(!keep){s.status='error';s.error='イベント設問の編集内容の形式が正しくないため、編集を開けません。再読み込みしてください。';qsPaint();}else if(!quiet){overviewNote={text:'最新の設問の形式が正しくないため反映できません。下書きは保持しています。',error:true};overviewPaint();}return;}
-   if(keep&&s.work){s.work=qsRebase(s.base,s.work,v);s.base=v;s.conflict=false;if(!quiet)overviewNote={text:'最新の設問を取得し、下書きを重ねました。内容を確認してから保存してください。',error:false};}else{s.base=v;s.work=qsFromBase(v);}
+   if(keep&&s.work){s.work=qsRebase(s.base,s.work,v);s.base=v;s.conflict=false;const lost=s.work.lostEdits||[];delete s.work.lostEdits;if(!quiet)overviewNote={text:'最新の設問を取得し、下書きを重ねました。'+(lost.length?'反映していない編集があります：'+lost.slice(0,5).map(x=>'「'+x+'」').join('')+(lost.length>5?'ほか'+(lost.length-5)+'件':'')+'（ほかの人が削除した設問、または回答が付いた設問の削除）。必要ならやり直してください。':'')+'内容を確認してから保存してください。',error:!!lost.length};}else{s.base=v;s.work=qsFromBase(v);}
    s.status='ready';qsPaint();
   }catch{if(!live())return;if(!keep){s.status='error';s.error='イベント設問の編集内容を読み込めませんでした。';qsPaint();}else if(!quiet){overviewNote={text:'最新の設問を取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}}}
  function qsInner(){const s=qs,esc=qsOptions.esc;

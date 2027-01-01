@@ -467,8 +467,8 @@ window.SemAdminUsers=(()=>{
    if(!x.id)return x;
    const l=lat.get(x.id);
    if(!l)return {...x,key:'new:'+(++s.seq),id:null,orig:null}; // 他の操作で削除された項目は、下書きの内容を新規として残す
-   const untouched=x.orig&&x.name===x.orig.name&&x.category===x.orig.category;
-   return {...x,name:untouched?l.name:x.name,category:untouched?l.category:x.category,orig:{name:l.name,category:l.category}};
+   const nameTouched=!x.orig||x.name!==x.orig.name,categoryTouched=!x.orig||x.category!==x.orig.category; // 自分が変えた項目だけ残し、変えていない項目は最新の値にする
+   return {...x,name:nameTouched?x.name:l.name,category:categoryTouched?x.category:l.category,orig:{name:l.name,category:l.category}};
   });
   for(const p of latest.presets)if(!have.has(p.id)&&!old.has(p.id))next.push(toDraft([p])[0]); // 他の操作で追加された項目
   Object.assign(s,{draft:next,base:latest,busy:false,conflict:false,pending:null,note:{text:'最新のプリセットを読み込み、下書きを重ねました。内容を確認して「変更を保存」してください。'}});
@@ -826,8 +826,8 @@ window.SemAdminUsers=(()=>{
    if(!x.id)return x;
    const l=lat.get(x.id);
    if(!l)return {...x,key:'pq-new:'+(++q.seq),id:null,hasAnswers:false,orig:null}; // 他の操作で削除された項目は、下書きの内容を新規として残す
-   const untouched=x.orig&&x.text===x.orig.text&&x.enabled===x.orig.enabled;
-   return {...x,text:untouched?l.text:x.text,enabled:untouched?l.enabled:x.enabled,type:l.type,hasAnswers:l.hasAnswers,orig:{text:l.text,enabled:l.enabled}};
+   const textTouched=!x.orig||x.text!==x.orig.text,enabledTouched=!x.orig||x.enabled!==x.orig.enabled; // 自分が変えた項目だけ残し、変えていない項目は最新の値にする
+   return {...x,text:textTouched?x.text:l.text,enabled:enabledTouched?x.enabled:l.enabled,type:l.type,hasAnswers:l.hasAnswers,orig:{text:l.text,enabled:l.enabled}};
   });
   let restored=0;
   const deleted=q.deleted.filter(id=>{const l=lat.get(id);if(!l)return false; // 他の操作ですでに削除された
@@ -1127,7 +1127,10 @@ window.SemAdminUsers=(()=>{
    if(!x.id){next.push(x);continue;}
    const l=lat.get(x.id),touched=!tSame(x,old.get(x.id));
    if(!l){if(touched){const key='th-new:'+(++t.seq);rekey.set(x.key,key);next.push({...x,key,id:null,version:0,inUse:false,blocked:false});}continue;} // 他の操作で削除された。触っていれば内容を新規として残す
-   next.push(touched?{...x,version:l.version,inUse:l.inUse,blocked:false}:tItem(l));
+   if(!touched){next.push(tItem(l));continue;}
+   const ox=old.get(x.id),merged=tItem(l); // 自分が変えた項目（名前・各色）だけ残し、変えていない項目は最新の値にする
+   for(const k of ['name',...COLORS]){const mine=k==='name'?x[k]!==ox[k]:x[k].toUpperCase()!==ox[k].toUpperCase();if(mine)merged[k]=x[k];}
+   next.push({...x,...merged,key:x.key,version:l.version,inUse:l.inUse,blocked:false});
   }
   for(const x of latest.themes)if(!known.has(x.id)&&!old.has(x.id))next.push(tItem(x)); // 他の操作で追加された
   const deleted=t.deleted.filter(x=>lat.has(x.id)).map(x=>({...x,version:lat.get(x.id).version,item:{...x.item,version:lat.get(x.id).version,inUse:lat.get(x.id).inUse,blocked:false}}));
