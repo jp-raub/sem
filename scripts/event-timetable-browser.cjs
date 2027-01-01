@@ -305,8 +305,8 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await enter(E1);
  await addSong({ Title: SECRET + '競合', Duration: '2:00' });
  await rowRef('曲ベータ').click(); await page.waitForSelector('[name=Artist]'); await fill({ Artist: 'SENT重ね' }); await apply();
- const other = await ttApi(E1, (ed, b) => { b.rows.find(r => r.title === '曲アルファ').title = '他画面アルファ'; });
- check(other.status === 200, '（前提）別画面の保存（製品API）で版を進める');
+ const other = await ttApi(E1, (ed, b) => { b.rows.find(r => r.title === '曲アルファ').title = '他画面アルファ'; b.rows.find(r => r.title === '曲ベータ').title = '他画面ベータ'; });
+ check(other.status === 200, '（前提）別画面の保存（製品API）で版を進める（同じ行のタイトルも別画面が変える）');
  const gConf = guard(E1), pc = ttPosts();
  await page.locator('#commit-edit').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('他の操作で更新されています'));
@@ -317,12 +317,12 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  await page.locator('#timetable-reload').click();
  await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
  const merged = await titles();
- check(merged.includes('他画面アルファ') && merged.includes(SECRET + '競合') && !merged.includes('曲アルファ') && await page.locator('#timetable-reload').count() === 0 && (await dirtyText()).includes('タイムテーブルに未保存'), '最新を取得すると他画面の更新を表示し、下書き（追加・編集）だけを重ねる');
- await rowRef('曲ベータ').click(); await page.waitForSelector('[name=Artist]');
+ check(merged.includes('他画面アルファ') && merged.includes(SECRET + '競合') && !merged.includes('曲アルファ') && merged.includes('他画面ベータ') && !merged.includes('曲ベータ') && await page.locator('#timetable-reload').count() === 0 && (await dirtyText()).includes('タイムテーブルに未保存'), '最新を取得すると他画面の更新を表示し、下書き（追加・編集）だけを重ねる');
+ await rowRef('他画面ベータ').click(); await page.waitForSelector('[name=Artist]');
  check(await page.locator('#dialog-body [name=Artist]').inputValue() === 'SENT重ね', '重ねた下書きの編集内容（アーティスト）を保持');
  await page.keyboard.press('Escape'); await closed();
  await budget(); await page.locator('#commit-edit').click(); await savedWait('タイムテーブルを保存しました');
- check(songs(E1).some(x => x.Title === SECRET + '競合') && songs(E1).some(x => x.Title === '他画面アルファ') && songs(E1).find(x => x.Title === '曲ベータ').Artist === 'SENT重ね', '確認して保存し直すと成功（他画面の更新と下書きの両方が残る）');
+ check(songs(E1).some(x => x.Title === SECRET + '競合') && songs(E1).some(x => x.Title === '他画面アルファ') && songs(E1).find(x => x.Title === '他画面ベータ')?.Artist === 'SENT重ね', '確認して保存し直すと成功（他画面の更新と下書きの両方が残る。同じ行でも、自分が変えていない項目は他画面の値のまま）');
  await page.locator('#cancel-edit').click();
 
  // ================= 8. 概要・フェーズ・タイムテーブルの3つを同時に変更して保存：順序・二重クリック・途中失敗の明示 =================

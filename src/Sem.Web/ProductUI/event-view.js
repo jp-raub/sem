@@ -812,7 +812,8 @@ window.SemEventView=(()=>{
  // 取得し直した最新（nb）へ、旧下書き（ow。旧base＝ob）の変更だけを重ねる（編集した設定・既存行・新規・削除・並び順）。存在しない対象は落とす。登録者がいる定義は最新ではOFFにしない。
  function ttRebase(ob,ow,nb){const w=ttFromBase(nb),o=ttFromBase(ob),sig=r=>JSON.stringify([r.title,r.artist,r.seconds,r.prep,r.icon,[...r.parts].sort()]);
   for(const k of Object.keys(ow.settings))if(ow.settings[k]!==o.settings[k])w.settings[k]=ow.settings[k];
-  for(const r of ow.rows){if(!r.id)continue;const before=o.rows.find(x=>x.id===r.id),target=w.rows.find(x=>x.id===r.id);if(target&&before&&sig(before)!==sig(r)&&target.kind===r.kind)Object.assign(target,{title:r.title,artist:r.artist,seconds:r.seconds,prep:r.prep,icon:r.icon,parts:[...new Set([...r.parts,...target.locked])]});}
+  for(const r of ow.rows){if(!r.id)continue;const before=o.rows.find(x=>x.id===r.id),target=w.rows.find(x=>x.id===r.id);if(target&&before&&sig(before)!==sig(r)&&target.kind===r.kind){for(const k of ['title','artist','seconds','prep','icon'])if(before[k]!==r[k])target[k]=r[k]; // 自分が変えた項目だけ重ねる（ほかの人が直した別の項目を、自分の下書きの古い値で上書きしない）
+   if(JSON.stringify([...before.parts].sort())!==JSON.stringify([...r.parts].sort()))target.parts=[...new Set([...r.parts,...target.locked])];}}
   // 削除の下書き：登録者がいる曲は、最新でも登録枠の集合が理由つきの下書きと同じときだけ重ねる（変わっていれば削除を外し、登録者を確認し直してもらう）。
   for(const id of ow.deleted){const i=w.rows.findIndex(x=>x.id===id);if(i<0)continue;const reg=w.rows[i].baseParts.filter(p=>p.registered).map(p=>p.id).sort(),rel=ow.releases?.get(id);
    if(rel?JSON.stringify(rel.slots.map(x=>x[0]).sort())!==JSON.stringify(reg):reg.length>0){w.dropped=(w.dropped||0)+1;continue;}
