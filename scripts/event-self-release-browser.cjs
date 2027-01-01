@@ -44,8 +44,9 @@ async function body({ page, context, base, check, database }) {
  const apiGet = async path => (await context.request.get(base + path)).json();
 
  // ---- 合成データの用意 ----
- const asAdmin = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME);
- const asNormal = () => sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME);
+ // 自分自身の申請は、ほかに承認できる管理者がいるあいだだけ承認・却下できない（QEX3=B）。全体管理者のときは、ほかにもう1人（OTHER）を有効な全体管理者にして従来の場面を保つ。
+ const asAdmin = () => { sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1 WHERE Id = ?').run(ME); sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1, Enabled = 1, EmailConfirmed = 1 WHERE Id = ?').run(OTHER); };
+ const asNormal = () => { sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(ME); sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(OTHER); };
  const mkEvent = async (title, cho = false) => {
   asAdmin();
   const editor = await apiGet('/api/ui/event-creation/editor');
@@ -299,6 +300,8 @@ async function body({ page, context, base, check, database }) {
   // 自分自身の申請：一覧には出るが、承認も却下もできない（ボタンを出さず、サーバーも409 selfDecision）。
   {
    const OWN = 'sr-box-request-own';
+   // ほかに承認できる管理者（有効な全体管理者）がいるあいだは、自分の申請は承認も却下もできない。
+   sql.prepare('UPDATE AspNetUsers SET IsAdmin = 1, Enabled = 1, EmailConfirmed = 1 WHERE Id = ?').run(OTHER);
    sql.prepare('INSERT INTO SelfReleaseRequests (Id, EventId, UserId, Target, Reason, Status, CreatedAt) VALUES (?,?,?,?,?,?,?)').run(OWN, E, ME, 'spectator', '自分の合成の理由', 'Pending', now - 25);
    await page.reload(); await page.waitForSelector('#approval-list');
    const ownApi = (await apiGet('/api/ui/administration/approvals')).items.find(x => x.id === OWN);
@@ -306,8 +309,19 @@ async function body({ page, context, base, check, database }) {
    check(ownApi && ownApi.own === true && await page.locator('#approval-dialog [data-decision]').count() === 0 && await page.locator('#approval-dialog [data-self-decision="blocked"]').count() === 1, '自分自身の取り消しの申請は、承認待ちボックスのモーダルに承認・却下を出さず断りの文だけを出す');
    const dr = await apiPost('/api/ui/events/' + E + '/my-release-requests/' + OWN + '/decision', { approve: true }), direct = { s: dr.status(), b: await dr.json().catch(() => null) };
    check(direct.s === 409 && direct.b && direct.b.code === 'selfDecision' && get('SELECT Status FROM SelfReleaseRequests WHERE Id = ?', OWN).Status === 'Pending', '直接APIを呼んでも自分の申請は判断できない（409 selfDecision・申請は確認待ちのまま）');
-   sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = ?").run(OWN);
    await page.keyboard.press('Escape');
+   // QEX3=B：ほかに承認できる管理者がいなければ、承認だけ自分でできる（却下はできない）。履歴に「自己承認（ほかに承認者なし）」。
+   sql.prepare('UPDATE AspNetUsers SET IsAdmin = 0 WHERE Id = ?').run(OTHER);
+   await page.reload(); await page.waitForSelector('#approval-list');
+   const soleApi = (await apiGet('/api/ui/administration/approvals')).items.find(x => x.id === OWN);
+   await page.locator('#approval-list .approval-open[data-id="' + OWN + '"]').click(); await page.locator('#approval-dialog').waitFor();
+   check(soleApi && soleApi.own === true && soleApi.selfApprovable === true && await page.locator('#approval-dialog [data-self-decision="sole"]').count() === 1 && await page.locator('#approval-dialog [data-decision="approve"]').count() === 1 && await page.locator('#approval-dialog [data-decision="reject"]').count() === 0, 'ほかに承認できる管理者がいなければ、自分の取り消しの申請は「自己承認して取り消す」だけが出る（却下は出ない）');
+   const rj = await apiPost('/api/ui/events/' + E + '/my-release-requests/' + OWN + '/decision', { approve: false });
+   check(rj.status() === 409 && get('SELECT Status FROM SelfReleaseRequests WHERE Id = ?', OWN).Status === 'Pending', '自己承認の例外でも、自分の申請の却下は409 selfDecision（確認待ちのまま）');
+   await page.locator('#approval-dialog [data-decision="approve"]').click();
+   await page.waitForSelector('#approval-notice');
+   const soleRec = get("SELECT Summary, ApplicantId, ReviewerId, Result FROM ApprovalRecords WHERE RequestId = ?", OWN);
+   check(get('SELECT Status FROM SelfReleaseRequests WHERE Id = ?', OWN).Status === 'Approved' && soleRec && soleRec.Result === 'Approved' && soleRec.ApplicantId === ME && soleRec.ReviewerId === ME && soleRec.Summary.includes('自己承認（ほかに承認者なし）'), '自己承認すると、申請は承認済みになり、承認の履歴に「自己承認（ほかに承認者なし）」と残る');
   }
   // 担当管理者（全体管理者でない）：自分が担当するイベントの取り消しの申請だけが見える。
   const ID2 = 'sr-box-request-2';
@@ -325,6 +339,7 @@ async function body({ page, context, base, check, database }) {
   check(await page.locator('#header-drawer a[href="#/admin/approvals"]').count() === 1, '担当管理者のメニューに承認待ちボックスが出る');
   // 担当でなくなると、一覧も件数も403（存在を見せない）。
   sql.prepare('DELETE FROM EventAdmins WHERE UserId = ?').run(ME);
+  await page.waitForTimeout(61000); // 承認待ちボックスのAPIの頻度制限（1分あたり）を、ここまでの操作で使い切らないようにする
   const noApi = await page.evaluate(async () => { const a = await fetch('/api/ui/administration/approvals', { credentials: 'same-origin' }), b = await fetch('/api/ui/administration/approvals/count', { credentials: 'same-origin' }); return [a.status, b.status]; });
   check(noApi.join() === '403,403', '担当イベントが無い通常の利用者は、承認待ちボックスのAPIが403');
   sql.prepare("UPDATE SelfReleaseRequests SET Status = 'Cancelled', Reason = '', DecidedAt = 1 WHERE Id = ?").run(ID2);

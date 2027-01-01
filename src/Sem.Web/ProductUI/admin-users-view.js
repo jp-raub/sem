@@ -2035,6 +2035,7 @@ window.SemApprovalsView=(()=>{
      msg.textContent=message(c,'処理できませんでした。');msg.hidden=false;yes.disabled=false;no.disabled=false;
     };
     yes.onclick=()=>act(true);no.onclick=()=>act(false);
+    if(q.own===true&&q.selfApprovable===true&&!pe){li.append(el('p',{class:'tiny muted','data-self-decision':'sole',text:'ほかに承認できる管理者がいないため、自分で承認できます。承認の履歴には「自己承認（ほかに承認者なし）」と残ります。却下はできません（取り下げはイベントのページからできます）。'}),yes,msg);yes.textContent='自己承認して取り消す';return li;}
     if(q.own===true){li.append(el('p',{class:'tiny muted','data-self-decision':'blocked',text:'自分自身の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。'}));return li;}
     li.append(el('p',{class:'tiny muted',text:pe?'承認すると、このパートを申請者で登録します（曲数の上限などのほかの条件は通常どおりです。ほかの人が先に登録していると承認できません）。申請者へ結果を通知します。':'承認すると登録を取り消します（キャンセル待ちがあれば繰り上げます）。申請者へ結果を通知します。'}),whyLabel(),yes,no,msg);
     return li;

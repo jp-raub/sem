@@ -4,7 +4,7 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>承認待ちボックスの1件。<c>Kind</c> は <c>deletion</c>（アカウント削除）・<c>recovery</c>（履歴の引き継ぎ）・<c>invitation</c>（招待リンクの依頼）・<c>selfRelease</c>（本人による登録の取り消しの申請。全イベント分）・<c>partException</c>（兼務の例外の申請。全イベント分）。判断は各業務の既存APIで行う。</summary>
-public sealed record AdminApprovalItem(string Kind, string Id, string RequesterName, string Text, string RequestedAt, string? DeletedDisplayName, string? DeletedAt, bool? Eligible, int? Count, int? Days, string? EventId = null, string? EventTitle = null, string? What = null, bool? Own = null);
+public sealed record AdminApprovalItem(string Kind, string Id, string RequesterName, string Text, string RequestedAt, string? DeletedDisplayName, string? DeletedAt, bool? Eligible, int? Count, int? Days, string? EventId = null, string? EventTitle = null, string? What = null, bool? Own = null, bool? SelfApprovable = null);
 
 /// <summary>
 /// 管理者の承認待ちボックスのAPI（読み取りだけ）。実認証モードだけに登録され、demoには存在しない。全体管理者だけ（権限は既存の削除サービスの確認を使う）。
@@ -59,8 +59,11 @@ public static class AdminApprovalEndpoints
                 var items = new List<AdminApprovalItem>();
                 items.AddRange(pe.Select(x => new AdminApprovalItem("partException", x.Id, x.DisplayName, x.Reason, Iso(x.CreatedAt), null, null, null, null, null, x.EventId, x.Title,
                     peParts.TryGetValue(x.SlotId, out var l) ? l.Song + "：" + l.Part : "演奏パート", x.UserId == me)));
+                var soleByEvent = new Dictionary<string, bool>(StringComparer.Ordinal);
+                foreach (var ev in sr.Where(x => x.UserId == me).Select(x => x.EventId).Distinct())
+                    soleByEvent[ev] = await EventEntryService.OnlyRequesterCanApproveAsync(db, ev, me, c.RequestAborted);
                 items.AddRange(sr.Select(x => new AdminApprovalItem("selfRelease", x.Id, x.DisplayName, x.Reason, Iso(x.CreatedAt), null, null, null, null, null, x.EventId, x.Title,
-                    x.Target == EventEntryService.SelfReleaseTargetSpectator ? "観覧の申込み" : parts.GetValueOrDefault(x.Target, "演奏パート"), x.UserId == me)));
+                    x.Target == EventEntryService.SelfReleaseTargetSpectator ? "観覧の申込み" : parts.GetValueOrDefault(x.Target, "演奏パート"), x.UserId == me, x.UserId == me && soleByEvent.GetValueOrDefault(x.EventId))));
                 items.AddRange(d.Value!.Select(x => new AdminApprovalItem("deletion", x.Id, x.DisplayName, x.Reason, x.RequestedAt, null, null, null, null, null)));
                 items.AddRange(r.Value!.Select(x => new AdminApprovalItem("recovery", x.Id, x.DisplayName, x.Explanation, x.RequestedAt, x.DeletedDisplayName, x.DeletedAt, x.Eligible, null, null)));
                 items.AddRange(inv.Select(x => new AdminApprovalItem("invitation", x.Id, x.DisplayName, x.Reason, Iso(x.Created), null, null, null, x.Count, x.Days)));
