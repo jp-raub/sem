@@ -363,6 +363,15 @@ async function body({ page, context, base, check, database, errors, readLimits }
  histPlan.push({ status: 200, body: { notifications: many, truncated: true } });
  await open(E, NAME); await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelectorAll('#manual-notify-table tbody tr').length === 50);
  check((await page.locator('#manual-notify-history').textContent()).includes('最大50件'), '履歴が50件のときは「最大50件」の注記を出す');
+ // V32：設問つきの通知の履歴行に「回答を見る」が出ない不具合（確認欄のセルの子要素が捨てられていた）。確認方法ごとの表示と、押したときに回答一覧を読むことを見る。
+ const mk = (id, confirm, n) => ({ id, title: '確認' + id, body: '本文', recipientCount: 2, sentAt: new Date().toISOString(), pushMode: 'on', pushAdmitted: false, mail: false, confirm, confirmedCount: n });
+ histPlan.push({ status: 200, body: { notifications: [mk('hq', 'question', 1), mk('hb', 'button', 0), mk('hv', 'view', 2), mk('hn', 'none', 0)], truncated: false } });
+ await open(E, NAME); await page.locator(TAB).click(); await page.waitForFunction(() => document.querySelectorAll('#manual-notify-table tbody tr').length === 4);
+ const cf = id => page.locator('tr:has(td strong:text-is("確認' + id + '")) [data-manual-notify-confirm]');
+ check((await cf('hq').textContent()).startsWith('設問へ回答：1/2人') && (await cf('hq').locator('button[data-manual-notify-answers="hq"]').textContent()) === '回答を見る' && (await cf('hb').textContent()) === 'ボタン：0/2人' && (await cf('hv').textContent()) === '表示で既読：2/2人' && (await cf('hn').textContent()) === '求めない' && (await page.locator('[data-manual-notify-answers]').count()) === 1, '履歴の確認欄：設問の通知だけに「回答を見る」が出て、ほかは件数だけ');
+ const ansReq = page.waitForRequest(r => /\/notifications\/manual\/hq\/answers$/.test(new URL(r.url()).pathname));
+ await cf('hq').locator('button').click(); await ansReq;
+ check(true, '「回答を見る」を押すと、その通知の回答一覧を読む');
  histPlan.push({ status: 200, body: { notifications: [], truncated: 'x' } });
  await open(E, NAME); await page.locator(TAB).click(); await page.waitForSelector('#retry-manual-notify-history');
  check(await page.locator('#manual-notify-table').count() === 0, '形式違いの履歴は失敗として扱う');
