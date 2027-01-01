@@ -320,7 +320,28 @@ static class FirstSetupCodeChecks
 
     static int FreePort() { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p; }
 
+    // 空きportを調べてから起動するため、並列実行の別プロセスが先に同じportを使うと、起動が拒否されて終わる（接続の競合）。
+
+    // 起動の拒否（SEM_PRODUCT_STARTUP_REJECTED）で、まだ初期化待ちに入る前に終わったときだけ、新しいportで最大3回までやり直す。配置の誤りなら毎回同じく失敗する。
+
     static async Task<Run> Start(TimeProvider clock, IPAddress[] trusted)
+
+    {
+
+        for (var attempt = 1; ; attempt++)
+
+        {
+
+            try { return await StartOnce(clock, trusted); }
+
+            catch (Exception e) when (attempt < 3 && e.Message.Contains("初期化待ちホストが終了しました", StringComparison.Ordinal) && e.Message.Contains("SEM_PRODUCT_STARTUP_REJECTED", StringComparison.Ordinal)) { await Task.Delay(200); }
+
+        }
+
+    }
+
+
+    static async Task<Run> StartOnce(TimeProvider clock, IPAddress[] trusted)
     {
         var root = Path.Combine(Path.GetTempPath(), "sem-first-setup-code-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root, Dir700);
         var data = Path.Combine(root, "data");
