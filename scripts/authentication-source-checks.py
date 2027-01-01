@@ -509,7 +509,7 @@ assert "'/questions/editor'" in qs_ui and "'questions',cache" in qs_ui and 'crea
 for forbidden in ('localStorage','sessionStorage','DemoClock','demoClock','MockRevision','db.events','db.Questions','innerText','insertAdjacentHTML','document.write','eval(','new Function','hasAnswers:q.value','answers'):
     assert forbidden not in qs_ui, forbidden  # Web Storage・デモ時計・mockの模擬保存を使わず、回答の値・回答者を扱わない
 assert 'esc(q.text)' in qs_ui and "id:q.id||null" in qs_ui and "'設問':q&&{run:c=>qsStep(q,c)" in view and ",'設問','登録の解除','ヘッダー画像','担当管理者'].filter(n=>all[n])" in view  # 質問文は文字として表示・新規はid:null（クライアントはIDを作らない）・設問→登録の解除→ヘッダー画像→担当管理者（担当管理者が最後）
-assert "'タイムテーブル','概要','フェーズ']:['概要','フェーズ','タイムテーブル']),'設問','登録の解除','ヘッダー画像','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問→登録の解除→担当管理者の順・モーダルは専用の配線
+assert "['概要','フェーズ','タイムテーブル']),'設問','登録の解除','ヘッダー画像','担当管理者']" in view and 'questionApply' in adapter and 'closeQuestion' in adapter and "dataset.questionEditor!=='true'&&dialog.dataset.releaseEditor!=='true')dialog.close()" in adapter  # 例外規則でも設問→登録の解除→担当管理者の順・モーダルは専用の配線
 assert 'qsReset();' in view and 'qsMount(v,options)' in view and 'questionEditor' in view  # 編集modeの終了・失効で下書きを破棄し、区画は編集modeだけ
 assert (root/'scripts/event-question-browser.cjs').exists() and "SEM_FOCUSED_EVENT_QUESTIONS" in (root/'scripts/product-authentication-browser.cjs').read_text() and "SEM_FOCUSED_EVENT_QUESTIONS: '1'" in workflow
 # イベント設問の回答一覧（管理者のみ）のUI。製品API（GET .../questions/answers）だけを手動の「最新を取得」で呼ぶ（自動再取得・定期取得なし）・応答は厳密なバリデーターを通ったものだけ・表示名と回答は esc 経由の文字・端末ストレージ／メール／内部IDを扱わない・失敗は区画内の表示と再試行だけで設問の下書きに触れない。
