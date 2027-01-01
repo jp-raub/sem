@@ -378,12 +378,14 @@ public sealed class EventSnapshotService(ApplicationDbContext db, TimeProvider c
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = new Uri(file).AbsoluteUri, Mode = SqliteOpenMode.ReadOnly, ForeignKeys = false }.ToString());
             c.Open();
             SessionEvent? e = null;
+            var hasView = false;
+            using (var pr = c.CreateCommand()) { pr.CommandText = "SELECT COUNT(*) FROM pragma_table_info('SessionEvents') WHERE name = 'ViewAfterRecruitment'"; hasView = Convert.ToInt64(pr.ExecuteScalar()) > 0; }
             using (var q = c.CreateCommand())
             {
-                q.CommandText = "SELECT \"Id\", \"ScheduledDate\", \"PlannedEndAt\", \"ManualPhaseOverride\" FROM \"SessionEvents\" WHERE \"Id\" = $e";
+                q.CommandText = "SELECT \"Id\", \"ScheduledDate\", \"PlannedEndAt\", \"ManualPhaseOverride\"" + (hasView ? ", \"ViewAfterRecruitment\"" : "") + " FROM \"SessionEvents\" WHERE \"Id\" = $e";
                 q.Parameters.AddWithValue("$e", eventId);
                 using var r = q.ExecuteReader();
-                if (r.Read()) e = new SessionEvent { Id = r.GetString(0), ScheduledDate = r.GetString(1), PlannedEndAt = r.IsDBNull(2) ? null : r.GetString(2), ManualPhaseOverride = r.GetInt64(3) != 0 };
+                if (r.Read()) e = new SessionEvent { Id = r.GetString(0), ScheduledDate = r.GetString(1), PlannedEndAt = r.IsDBNull(2) ? null : r.GetString(2), ManualPhaseOverride = r.GetInt64(3) != 0, ViewAfterRecruitment = hasView && r.GetInt64(4) != 0 };
             }
             if (e is null) return null;
             using var q2 = c.CreateCommand();

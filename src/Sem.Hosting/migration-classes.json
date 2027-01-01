@@ -1071,6 +1071,17 @@
       "authSafe": true,
       "sha256": "84e03a09b8e49fd25f06d2c4cfa85beea5e075261efa62b95d879b349535162b",
       "note": "表 PartExceptionRequests（兼務の例外の申請）の追加と、ApprovalRecords の Kind のCHECKへ PartException を足す（SQLiteのため表の作り直し。列・行・索引は変えない）。FK は SessionEvents・AspNetUsers で Restrict。認証表は変えない。区分は前例どおり manual"
+    },
+    {
+      "id": "20261231235900_AddEventViewAfterRecruitment",
+      "class": "manual",
+      "kinds": [
+        "add-defaulted-column"
+      ],
+      "rebuildTables": [],
+      "authSafe": true,
+      "sha256": "9a1053f7759d0b17ff05ad753ba3a2ad1df457277c81574563e32c181145e9b5",
+      "note": "表 SessionEvents へ列 ViewAfterRecruitment（INTEGER NOT NULL・既定0）を足すだけ（募集の期間が終わったあとの表示を、直前のフェーズ維持か閲覧のみかで選べるようにする。QTT12=B）。既存の行は0（維持）。認証表は変えない。区分は前例どおり manual"
     }
   ]
 }

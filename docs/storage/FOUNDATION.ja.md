@@ -467,3 +467,13 @@ PostgreSQL切替と日次保全は要件として残すが、今回のSQLite移�
 - 主キー `Id`（`per-`＋32桁）。`EventId`・`UserId` はFK・Restrict。`SlotId` はFKなし（曲・枠が後で消えても申請の記録は残す）。
 - イベントのロールバックでは戻さない（`EventSnapshotCatalog`）。アカウント削除では本人の行を消す（`AccountErasure`）。認証表は変えない。区分は前例どおり manual。
 - 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB。`ApprovalRecords` の行の保持を含む）、`scripts/storage-source-checks.py`。
+
+### 募集終了後の表示（migration `AddEventViewAfterRecruitment`）
+
+有効migrationは**87件**（直前は `AddCombinedPartRequests`）。**表 `SessionEvents` へ列 `ViewAfterRecruitment`（INTEGER NOT NULL・既定0）を足すだけ**（既存の列・行・索引・CHECKは変更しない）。決定はQTT12=B（募集の期間が終わってから開催日時までの表示を、イベント管理者以上が「直前のフェーズを維持（0）」「閲覧のみへ切り替える（1）」から選ぶ）。
+
+- 既存のイベントはすべて0（維持）になり、表示は変わらない。読取（`EventListReader.Effective`）と、フェーズの保存（`EventPhaseEditService`）だけがこの列を使う。
+- イベントのロールバックは、`SessionEvents` を列ごとに戻すため、この列もスナップショットの値に戻る。
+- 認証表は変えない。区分は前例どおり manual。
+- 検査：`tests/Sem.Storage.Checks`（直前migrationの隔離合成DB）、`scripts/storage-source-checks.py`、`tests/Sem.EventAdmin.Checks`（`PhaseChecks`）、`scripts/event-admin-browser.cjs`。
+

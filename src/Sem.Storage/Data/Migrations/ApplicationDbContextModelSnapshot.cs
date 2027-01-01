@@ -3121,6 +3121,9 @@ namespace Sem.Web.Data.Migrations.DataMigrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("ViewAfterRecruitment")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("WaitlistDeadline")
                         .HasColumnType("TEXT");
 
