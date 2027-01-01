@@ -443,13 +443,14 @@ window.SemEventView=(()=>{
   const body=document.querySelector('#dialog-body'),p=document.createElement('p'),q=document.createElement('p'),lab=document.createElement('label'),ta=document.createElement('textarea');
   p.textContent=target.kind==='slot'?'「'+target.label+'」の参加登録の取り消しを申請しますか？':'観覧のみの申込みを取り消しますか？';
   q.className='tiny muted';q.textContent=target.kind==='slot'?'申請しただけでは登録は変わりません。担当管理者が承認したときに取り消されます（結果は受信箱へ届きます）。':'観覧のみの申込みは承認なしで、すぐに取り消されます。';
+  if(target.kind!=='slot'){body.replaceChildren(p,q);selfRelease.reasonEl=null;submit.focus();return;} // 観覧のみは承認する人がいない（即時）ので、理由は求めない
   ta.id='sr-reason';ta.maxLength=500;ta.rows=4;ta.setAttribute('aria-required','true');lab.append('取り消したい理由（3〜500字・必須）',ta);selfRelease.reasonEl=ta;
   body.replaceChildren(p,q,lab);ta.focus();}
  async function selfReleaseSubmit({close,unauthorized,saved}){const m=selfRelease,d=document.querySelector('#dialog');
   if(!m||m.busy||m.dead||m.actor!==draftActor||!d.open||d.dataset.selfRelease!=='true')return;
   const error=document.querySelector('#modal-error');if(error)error.textContent='';
   const slot=m.target.kind==='slot',key=m.eventId+'|'+(slot?m.target.id:'spectator'),rec=srOps.get(key)||{op:createUuid()};srOps.set(key,rec);
-  const reason=(m.reasonEl?.value||'').trim();if(reason.length<3||reason.length>500){if(error)error.textContent='理由は3〜500字で入力してください。申請は送っていません。';m.reasonEl?.focus();return;}
+  const reason=(m.reasonEl?.value||'').trim();if(slot&&(reason.length<3||reason.length>500)){if(error)error.textContent='理由は3〜500字で入力してください。申請は送っていません。';m.reasonEl?.focus();return;}
   const payload={operationId:rec.op,phaseId:m.phaseId,slotIds:slot?[m.target.id]:[],spectator:!slot,reason};
   srSetBusy(m,true);
   let r;try{r=await overviewSend(m.eventId,JSON.stringify(payload),'my-releases',{});}catch{r={status:0};}

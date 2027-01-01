@@ -296,7 +296,10 @@ public static class EventEntryRules
         if (spectatorElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventEntryInputException("spectator");
         var spectator = spectatorElement.ValueKind == JsonValueKind.True;
         if (slots.Length == 0 && !spectator) throw new EventEntryInputException("count");
-        return new EventSelfReleaseInput(opId, phaseText, slots, spectator, ParseRequestReason(P("reason")));
+        // 観覧のみの取り消しは承認する人がいない（即時）ので、理由は求めない（空でよい。書いたときだけ3〜500字の検査をする）。演奏枠を含むときは従来どおり必須。
+        var reasonElement = P("reason");
+        var reasonText = slots.Length == 0 && reasonElement.ValueKind == JsonValueKind.String && reasonElement.GetString()!.Trim().Length == 0 ? "" : ParseRequestReason(reasonElement);
+        return new EventSelfReleaseInput(opId, phaseText, slots, spectator, reasonText);
     }
 
     // 申請の理由（3〜500字・trim後。制御文字は改行・タブだけ許す）。判断するまで管理者だけが読める。

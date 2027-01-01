@@ -244,6 +244,14 @@ static class SelfReleaseChecks
             && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E)) == 0 && await h.Db(async d => await d.RegistrationOperations.CountAsync(x => x.Kind == "RemoveSpectator")) == 1,
             "観覧のみの取り消しは承認なしで即時に確定し、承認待ちに残らない（RemoveSpectator）");
         Check(await h.Db(async d => await d.SelfReleaseRequests.CountAsync(x => x.EventId == E && x.UserId == ub.Id && x.Status == "Pending")) == 0, "観覧のみの申請は確認待ちを作らない");
+        // 観覧のみの取り消しは承認する人がいない（即時）ので、理由は求めない（空でよい）。書いたときだけ3〜500字。演奏枠を含むときは必須のまま。
+        await Spec(h, E, ub);
+        var spShort = await Mine(b, E, [], true, reason: "x");
+        var spEmpty = await Mine(b, E, [], true, reason: "");
+        var spEmptyRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().Where(x => x.EventId == E && x.UserId == ub.Id && x.Target == "spectator").OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).FirstAsync());
+        var slotEmpty = await Mine(a, E, [S("s1", "gt")], reason: "");
+        Check(spShort.Code == 400 && Code(spShort) == "reason" && spEmpty.Code == 200 && spEmptyRow.Status == "Approved" && spEmptyRow.Reason == "" && await h.Db(async d => await d.EventSpectators.CountAsync(x => x.EventId == E && x.UserId == ub.Id)) == 0
+            && slotEmpty.Code == 400 && Code(slotEmpty) == "reason", "観覧のみの取り消しは理由が空でもよい（書くなら3〜500字）。演奏枠を含む申請は、理由が空なら400 reason");
         // 承認時に既に登録が変わっていれば変更なし（already）で申請だけ承認済みになる
         var reqC = (await Mine(a, E, [S("s2", "dr")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
         var s2dr = S("s2", "dr"); var ubId = ub.Id;

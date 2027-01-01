@@ -83,7 +83,8 @@ public sealed partial class EventEntryService
         string? firstPendingId = null;
         foreach (var t in targets)
         {
-            var req = new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = input.Reason, Status = "Pending", CreatedAt = at };
+            // 観覧のみの取り消しで理由が空のときは、操作記録・解除メール用の固定の文を使う（即時に確定し、申請の理由は消去する）。
+            var req = new SelfReleaseRequest { Id = ids[t], EventId = eventId, UserId = me, Target = t, Reason = t == SelfReleaseTargetSpectator && input.Reason.Length == 0 ? "本人による観覧の取り消し" : input.Reason, Status = "Pending", CreatedAt = at };
             if (t == SelfReleaseTargetSpectator)
             {
                 var applied = await ConfirmSelfReleaseAsync(db, protection, e, phase, req, me, now, ct, s.SessionHash);
