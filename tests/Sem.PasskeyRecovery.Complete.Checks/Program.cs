@@ -155,6 +155,8 @@ await using (var h = await Harness.StartAsync())
     var op2 = await Op(h, x.T.Id);
     Check(op2.Status == "Completed" && op2.TokenHash is null && op2.GrantHash is null && op2.CreationChallengeHash is null && !op2.DisabledForRecovery, "操作はCompleted・トークン・グラント・challengeのハッシュを消去");
     Check(await Audits(h, x.T.Id, "RecoveryStarted") == 1 && await Audits(h, x.T.Id, "RecoveryEmailConfirmed") == 1 && await Audits(h, x.T.Id, "RecoveryCompleted") == 1, "監査は開始・確認・完了の各1件（同じトランザクション）");
+    var doneRows = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action == PasskeyRecoveryService.CompletedAuditAction).ToListAsync());
+    Check(doneRows.Count == 1 && doneRows[0].ActorId == x.T.Id && doneRows[0].EntityId.StartsWith("recovery:") && !doneRows[0].Detail!.Contains("newcred"), "完了は操作の履歴（Audits）へ1行（本人の操作。資格情報・メールは入れない）");
     Check(Completed(h) == 1 && h.Mail.All.Last().To == x.T.Email && !h.Mail.All.Last().Body.Contains("http") && !h.Mail.All.Last().Body.Contains("token=") && !h.Mail.All.Last().Body.Contains(h.Origin) &&
           h.Mail.All.Last().MessageId == SemMessageId.For("passkey-recovery-completed", x.OpId), "完了通知は保存済みアドレスだけへ・リンク無し・Message-IDは操作Id由来");
     // 新しいキーのユーザーで通常セッションに入れる／旧セッションは使えない／同じ手順は再利用できない
