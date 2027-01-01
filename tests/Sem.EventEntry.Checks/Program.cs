@@ -34,4 +34,5 @@ await Step("b","ProxyRegisterChecks.RunAsync",()=>ProxyRegisterChecks.RunAsync()
 await Step("b","ProxySpectateChecks.RunAsync",()=>ProxySpectateChecks.RunAsync()); // QNT44=B：管理者による代理の観覧申込み
 await Step("b","ProxyAnswersChecks.RunAsync",()=>ProxyAnswersChecks.RunAsync()); // 代理登録 PR④：管理者による代理の回答更新API（expectedAt照合・本人宛メール通知の強制）
 await Step("b","BusinessMailChecks.RunAsync",()=>BusinessMailChecks.RunAsync()); // WP25 PR⑩：登録・解除メールの outbox（積む側。送信側は Sem.Notification.Checks）
+await Step("b","DeliveryThroughChecks.RunAsync",()=>DeliveryThroughChecks.RunAsync()); // 操作→受信箱→メールの通し（積む側と送る側の継ぎ目。771の再発防止）
 Console.WriteLine($"演奏登録・観覧申込み・回答だけの更新・コメントのみの投稿・コメント削除（管理者・本人）・解除（管理者・本人）API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ・{watch.Elapsed.TotalSeconds:F1}秒）");
