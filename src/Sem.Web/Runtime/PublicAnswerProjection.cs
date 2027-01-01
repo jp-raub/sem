@@ -17,9 +17,9 @@ public static class PublicAnswerProjection {
    AnswerGroup Group(string? value,IEnumerable<AnswerRespondent> rows){var p=rows.OrderBy(r=>r.DisplayName,StringComparer.Ordinal).ThenBy(r=>r.Id,StringComparer.Ordinal).ToArray();return new(value,p.Length,p);}
    AnswerGroup[] groups;int count;
    if(q.Type=="Text"&&q.PublicText&&!q.Public){
-    // 本文だけ公開（集計は非公開）：回答者の名前もまとめた件数も出さず、本文を1件ずつ出す（QRQ15）。
+    // 本文だけ公開（集計は非公開）：回答者の名前も件数（回答数・本文ごとの件数）も出さず、本文を1件ずつ出す（QRQ15）。件数は0で返し、画面は0の行に人数を出さない。
     var bodies=await people.Select(p=>p.Value!).ToArrayAsync(ct);
-    groups=bodies.Select(v=>v.Trim()).OrderBy(v=>v,StringComparer.Ordinal).Select(v=>new AnswerGroup(v,1,[])).ToArray();count=bodies.Length;
+    groups=bodies.Select(v=>v.Trim()).OrderBy(v=>v,StringComparer.Ordinal).Select(v=>new AnswerGroup(v,0,[])).ToArray();count=0;
    }
    else if(q.Type=="Text"&&!q.PublicText){var rows=await people.Select(p=>new AnswerRespondent(p.Id,p.DisplayName)).ToArrayAsync(ct);groups=[Group(null,rows)];count=rows.Length;}
    else{var rows=await people.ToArrayAsync(ct);if(q.Type=="YesNo")rows=rows.Where(r=>r.Value?.Trim() is "YES" or "NO").ToArray();count=rows.Length;
