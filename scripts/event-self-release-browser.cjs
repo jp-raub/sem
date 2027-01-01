@@ -250,10 +250,11 @@ async function body({ page, context, base, check, database }) {
  check((await items()).length === 1 && (await items())[0].includes('観覧のみの申込み') && (await items())[0].includes('取り消す'), '観覧者：「観覧のみの申込み」と「取り消す」');
  await openRel(page.locator('#self-release [data-self-release="spectator"]'));
  check((await page.locator('#dialog-body').textContent()).includes('観覧のみの申込みを取り消しますか？') && (await page.locator('#dialog-body').textContent()).includes('承認なしで'), '取り消しモーダル：観覧のみの申込みは承認なしで取り消される旨');
+ check(await page.locator('#sr-reason').count() === 0 && !(await page.locator('#dialog-body').textContent()).includes('理由'), '観覧のみの取り消しは、承認する人がいないので理由の入力を求めない');
  const nS = bodies.length;
- await page.locator('#sr-reason').fill('合成の理由：観覧をやめます'); await mSubmit.click(); await sClosed();
+ await mSubmit.click(); await sClosed();
  const bS = bodies[nS];
- check(bS.spectator === true && bS.slotIds.length === 0 && specs(E).length === 0 && !reqs(E).some(x => x.Target === 'spectator' && x.Status === 'Pending')
+ check(bS.spectator === true && bS.slotIds.length === 0 && bS.reason === '' && specs(E).length === 0 && !reqs(E).some(x => x.Target === 'spectator' && x.Status === 'Pending')
    && rows("SELECT Kind FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E).length === 1, '観覧の取り消し：本文は spectator=true。承認なしで観覧の申込みが消え、承認待ちは残らず、RemoveSpectator の操作記録が1件');
  asNormal();
 
@@ -261,7 +262,6 @@ async function body({ page, context, base, check, database }) {
  sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
  await open(E, T1);
  await openRel(page.locator('#self-release [data-self-release="spectator"]'));
- await page.locator('#sr-reason').fill('合成の理由：許可が外れた後');
  sql.prepare('UPDATE SessionEvents SET SelfReleaseAllowed = 0 WHERE Id = ?').run(E);
  const gD = guard(E), nD = bodies.length, rq = reqs(E).length;
  await mSubmit.click(); await waitErr('運営へご相談ください');
@@ -402,6 +402,6 @@ async function body({ page, context, base, check, database }) {
  const html = await page.locator('#app').innerHTML();
  check(!html.includes(meRow.Email) && !html.includes(otherRow.Email) && !logs.some(t => t.includes(meRow.Email) || t.includes(otherRow.Email)), '画面・ログにメールを出さない');
  const store = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie]));
- check(!bodies.some(b => store.includes(b.operationId) || store.includes(b.reason)) && !store.includes('slf:') && !store.includes('srr:') && !store.includes('合成の理由'), '端末ストレージ（localStorage・sessionStorage・Cookie）へ操作番号・申請の理由・申請IDを残さない（イベントIDは選択タブの記憶に使うので対象外）');
+ check(!bodies.some(b => store.includes(b.operationId) || (b.reason !== '' && store.includes(b.reason))) && !store.includes('slf:') && !store.includes('srr:') && !store.includes('合成の理由'), '端末ストレージ（localStorage・sessionStorage・Cookie）へ操作番号・申請の理由・申請IDを残さない（イベントIDは選択タブの記憶に使うので対象外）');
 }
 module.exports = run;
