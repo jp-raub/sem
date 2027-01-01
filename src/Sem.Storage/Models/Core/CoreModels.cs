@@ -152,6 +152,8 @@ public sealed class SessionEvent
     // 観覧のキャンセル待ち：上限に達した観覧申込みをキャンセル待ちとして受け付けるか（イベントごと。既定false）。期限（WaitlistDeadline）は null なら開催日の7日前の終日（日本時間）まで。
     public bool WaitlistEnabled { get; set; }
     public string? WaitlistDeadline { get; set; }
+    // 募集の期間が終わったあと、開催日時までの間の表示（QTT12=B）。false＝直前のフェーズを維持（既定）、true＝閲覧のみへ切り替える。イベント管理者以上が選ぶ。
+    public bool ViewAfterRecruitment { get; set; }
     public List<EventPhase> Phases { get; set; } = [];
     public string CreatedAt { get; set; } = "";
     public long RowVersion { get; set; }

@@ -17,10 +17,10 @@ public sealed record PhaseCustomInput(string? Id, string? Key, string Name, int 
 
 /// <summary>検証済みのフェーズ保存入力。<c>Mode</c> は auto／manual。manual のときだけ <c>ActivePhaseId</c>／<c>ActivePhaseKey</c> のどちらか一方を持つ。</summary>
 public sealed record EventPhaseSaveInput(string OperationId, string ExpectedVersion, string Mode, string? ActivePhaseId, string? ActivePhaseKey,
-    PhaseCustomInput[] Custom, string[] Deleted, bool Unpublish = false);
+    PhaseCustomInput[] Custom, string[] Deleted, bool Unpublish = false, bool? ViewAfterRecruitment = null);
 
 public sealed record PhaseItem(string Id, string Kind, string Name, int MaxPicks, string? ActivateAt, string? DeactivateAt, int SortOrder);
-public sealed record EventPhaseState(PhaseItem[] Phases, string Mode, string? ActiveId, string? EffectiveId, string PhaseVersion);
+public sealed record EventPhaseState(PhaseItem[] Phases, string Mode, string? ActiveId, string? EffectiveId, string PhaseVersion, bool ViewAfterRecruitment = false);
 public sealed record EventPhaseResult(EventPhaseStatus Status, EventPhaseState? State = null, string? CurrentVersion = null, string? Code = null);
 
 public sealed class EventPhaseInputException(string code) : Exception(code) { public string Code { get; } = code; }
@@ -76,7 +76,9 @@ public static class EventPhaseEditRules
         var properties = root.EnumerateObject().ToArray();
         // 任意の項目 unpublish（公開の取り消し。全体管理者だけが使える）は、あるときだけ真偽値で受ける。
         var hasUnpublish = properties.Any(p => p.Name == "unpublish");
-        var count = Fields.Length + (hasUnpublish ? 1 : 0);
+        // 任意の項目 viewAfterRecruitment（募集の期間が終わったあとの表示。true＝閲覧のみへ、false＝直前のフェーズを維持。QTT12）。無ければ変えない。
+        var hasView = properties.Any(p => p.Name == "viewAfterRecruitment");
+        var count = Fields.Length + (hasUnpublish ? 1 : 0) + (hasView ? 1 : 0);
         if (properties.Length != count || properties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() != count ||
             !Fields.All(f => properties.Any(p => p.Name == f))) throw new EventPhaseInputException("body");
         var unpublish = false;
@@ -85,6 +87,13 @@ public static class EventPhaseEditRules
             var u = properties.Single(p => p.Name == "unpublish").Value;
             if (u.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventPhaseInputException("body");
             unpublish = u.GetBoolean();
+        }
+        bool? viewAfter = null;
+        if (hasView)
+        {
+            var v = properties.Single(p => p.Name == "viewAfterRecruitment").Value;
+            if (v.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new EventPhaseInputException("body");
+            viewAfter = v.GetBoolean();
         }
         JsonElement P(string name) => properties.Single(p => p.Name == name).Value;
 
@@ -145,7 +154,7 @@ public static class EventPhaseEditRules
         var deleted = deletedElement.EnumerateArray().Select(x => Id(x, "deleted")).ToArray();
         if (deleted.Distinct(StringComparer.Ordinal).Count() != deleted.Length) throw new EventPhaseInputException("deleted");
 
-        return new EventPhaseSaveInput(opGuid.ToString("D"), versionText, mode.GetString()!, activeId, activeKey, items.ToArray(), deleted, unpublish);
+        return new EventPhaseSaveInput(opGuid.ToString("D"), versionText, mode.GetString()!, activeId, activeKey, items.ToArray(), deleted, unpublish, viewAfter);
     }
 }
 
@@ -169,10 +178,10 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
     static string Utc(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
     /// <summary>フェーズ専用の内容版：手動上書きと全 <c>Phases</c> 行（削除済み含む・ID順）の正規形のSHA-256（hex）。</summary>
-    public static string PhaseVersion(bool manual, IEnumerable<EventPhase> phases) =>
+    public static string PhaseVersion(bool manual, IEnumerable<EventPhase> phases, bool viewAfterRecruitment = false) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new object?[]
         {
-            manual,
+            manual, viewAfterRecruitment,
             phases.OrderBy(p => p.Id, StringComparer.Ordinal).Select(p => new object?[] { p.Id, p.Kind, p.Name, p.MaxPicks, p.ActivateAt, p.DeactivateAt, p.IsActive, p.SortOrder, p.DeletedAt })
         }))));
 
@@ -181,7 +190,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         i.ExpectedVersion, i.Mode, i.ActivePhaseId, i.ActivePhaseKey,
         i.Custom.Where(c => c.Id is not null).OrderBy(c => c.Id, StringComparer.Ordinal).Select(c => new object?[] { c.Id, c.Name, c.MaxPicks, c.ActivateAt?.UtcTicks, c.DeactivateAt?.UtcTicks }),
         i.Custom.Where(c => c.Key is not null).Select(c => new object?[] { c.Key, c.Name, c.MaxPicks, c.ActivateAt?.UtcTicks, c.DeactivateAt?.UtcTicks }), // 新規は並びが末尾の順序になる
-        i.Deleted.Order(StringComparer.Ordinal).ToArray(), i.Unpublish
+        i.Deleted.Order(StringComparer.Ordinal).ToArray(), i.Unpublish, i.ViewAfterRecruitment
     });
 
     const int DetailNameMax = 40, DetailMax = 1000;
@@ -248,7 +257,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         string? Time(string? v) => v is null ? null : EventListReader.Instant(v) is { } t ? Utc(t) : null;
         var items = live.Select(p => new PhaseItem(p.Id, p.Kind, p.Name, p.MaxPicks, Time(p.ActivateAt), Time(p.DeactivateAt), p.SortOrder)).ToArray();
         return new(items, e.ManualPhaseOverride ? "manual" : "auto", e.ManualPhaseOverride ? live.SingleOrDefault(p => p.IsActive)?.Id : null,
-            EventListReader.Effective(e, now)?.Id, PhaseVersion(e.ManualPhaseOverride, e.Phases));
+            EventListReader.Effective(e, now)?.Id, PhaseVersion(e.ManualPhaseOverride, e.Phases, e.ViewAfterRecruitment), e.ViewAfterRecruitment);
     }
 
     /// <summary>入力検査の前に呼ぶ権限確認（401／404の優先のため）。書込みでは再度トランザクション内で確認する。</summary>
@@ -335,7 +344,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
 
         var savedEffective = EventListReader.Effective(e!, now);
         if (savedEffective is null || EventListReader.Instant(e!.ScheduledDate) is null) throw new Abort(new(EventPhaseStatus.Unprocessable));
-        var currentVersion = PhaseVersion(e.ManualPhaseOverride, e.Phases);
+        var currentVersion = PhaseVersion(e.ManualPhaseOverride, e.Phases, e.ViewAfterRecruitment);
         if (currentVersion != input.ExpectedVersion) throw new Abort(new(EventPhaseStatus.Conflict, CurrentVersion: currentVersion, Code: "phaseVersion"));
 
         // ---- 入力の検査（保存済みの状態との突き合わせ）。拒否では何も書かない。
@@ -387,7 +396,8 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         }
         projected.AddRange(created.Select(p => new EventPhase { Id = p.Id, EventId = p.EventId, Kind = p.Kind, Name = p.Name, MaxPicks = p.MaxPicks, ActivateAt = p.ActivateAt, DeactivateAt = p.DeactivateAt, SortOrder = p.SortOrder }));
         foreach (var p in projected) p.IsActive = manual && p.Id == activeId;
-        SessionEvent Shadow(IEnumerable<EventPhase> phases) => new() { Id = e.Id, ScheduledDate = e.ScheduledDate, ManualPhaseOverride = manual, Phases = phases.ToList() };
+        var viewNew = input.ViewAfterRecruitment ?? e.ViewAfterRecruitment;
+        SessionEvent Shadow(IEnumerable<EventPhase> phases) => new() { Id = e.Id, ScheduledDate = e.ScheduledDate, ManualPhaseOverride = manual, ViewAfterRecruitment = viewNew, Phases = phases.ToList() };
         var beforeDeletion = EventListReader.Effective(Shadow(projected), now);
         if (beforeDeletion is null) throw new Abort(new(EventPhaseStatus.Invalid, Code: "custom"));
         if (deletedSet.Contains(beforeDeletion.Id)) throw new Abort(new(EventPhaseStatus.Conflict, Code: "active-phase")); // 保存後に有効になる行は削除しない
@@ -435,7 +445,7 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         var everRegistration = e.HasEverRegistrationPhase || hasRegistration; // 一度trueになったらfalseへ戻さない
         // イベント本体は手動上書き・可視性のキャッシュ・参加登録の履歴だけを書く。概要の版（WP09の競合判定）には触れない。
         if (await db.SessionEvents.Where(x => x.Id == eventId)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.ManualPhaseOverride, manual).SetProperty(x => x.PhaseKind, phaseKind).SetProperty(x => x.HasEverRegistrationPhase, everRegistration), ct) != 1)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.ManualPhaseOverride, manual).SetProperty(x => x.PhaseKind, phaseKind).SetProperty(x => x.HasEverRegistrationPhase, everRegistration).SetProperty(x => x.ViewAfterRecruitment, viewNew), ct) != 1)
             throw new Abort(new(EventPhaseStatus.Failed));
 
         // ---- 監査：操作の事実（フェーズIDまたはイベントID）と、サーバーが組み立てた短い要約（Detail。N04）。同じコミット。
@@ -459,6 +469,12 @@ public sealed class EventPhaseEditService(ApplicationDbContext db, TimeProvider 
         else if (!manual && e.ManualPhaseOverride)
             actions.Add((AutoAction, eventId, Summary("モード：手動 → 自動判定", "有効フェーズ：" + DetailName(savedEffective.Name) + " → " + DetailName(effective.Name)),
                 AuditState.Build(("モード", "手動"), ("有効フェーズ", savedEffective.Name)), AuditState.Build(("モード", "自動判定"), ("有効フェーズ", effective.Name))));
+        if (viewNew != e.ViewAfterRecruitment)
+        {
+            string Label(bool v) => v ? "閲覧のみへ切り替える" : "直前のフェーズを維持";
+            actions.Add((EditedAction, eventId, Summary("募集終了後の表示：" + Label(e.ViewAfterRecruitment) + " → " + Label(viewNew)),
+                AuditState.Build(("募集終了後の表示", Label(e.ViewAfterRecruitment))), AuditState.Build(("募集終了後の表示", Label(viewNew)))));
+        }
         var at = now.ToUnixTimeSeconds();
         for (var i = 0; i < actions.Count; i++)
             db.Audits.Add(new Audit { Id = i == 0 ? key : key + "#" + i, ActorId = s.UserId, Action = actions[i].Action, EntityId = actions[i].EntityId, Detail = actions[i].Detail, BeforeState = actions[i].Before, AfterState = actions[i].After, At = at });
