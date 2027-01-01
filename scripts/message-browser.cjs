@@ -19,6 +19,7 @@ module.exports=async function({page,context,reference,base,check,database,readLi
  const savedText=()=>document.querySelector('#message-read-status')?.textContent||'';
  check(await rowBadge('m101').textContent()==='未読'&&readAt('m101')===null,'（前提）m101は未読で保存なし');
  await openMessage('m101');await page.waitForFunction(()=>(document.querySelector('#message-read-status')?.textContent||'').includes('既読として保存しました'));
+ check(!(await page.locator('#dialog-body').textContent()).includes('推測'),'通知の本文の下に、開発者向けの文（遷移先を推測していない旨）を出さない');
  check(posts.length===1&&posts[0].path===api+'/m101/read'&&posts[0].query===''&&posts[0].body==='{}','未読の本文を表示した後に、そのメッセージの既読だけを本文なしの{}で保存');
  check(readAt('m101')!==null&&readAt('m101')>1e9&&readAt('m097')===null&&readAt('m099')===null,'サーバーへ本人宛の1件だけ既読時刻（Unix秒）を保存');
  check(await page.locator('#unread-count').textContent()==='51'&&await unreadApi()===51&&await rowBadge('m101').textContent()==='既読','未読数と一覧の既読表示はサーバーが確認した値で更新（52→51）');
