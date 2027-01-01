@@ -227,7 +227,8 @@ static class FirstSetupStorageChecks
             ("Cookie なし", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body), 403, "session"),
             ("X-CSRF-TOKEN なし", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body, cookie: r.Auth), 400, "csrf"),
             ("CSRF Cookie なし", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body, cookie: session, csrf: r.Token), 400, "csrf"),
-            ("トークン改変", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body, cookie: r.Auth, csrf: r.Token[..^2] + "xx"), 400, "csrf"),
+            // 改変は先頭の1文字を必ず別の文字へ替える（末尾を固定文字で替えると、たまたま同じ値・同じ復号結果になって有効なまま通り、まれに落ちる）。
+            ("トークン改変", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body, cookie: r.Auth, csrf: (r.Token[0] == 'A' ? 'B' : 'A') + r.Token[1..]), 400, "csrf"),
             ("operationId が16進32桁でない", r.Storage("not-hex"), 400, "input"),
             ("operationId が大文字", r.Storage(Op().ToUpperInvariant()), 400, "input"),
             ("項目が違う", r.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, "{\"id\":\"" + Op() + "\"}", r.Auth, r.Token), 400, "input"),

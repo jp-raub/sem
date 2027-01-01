@@ -288,7 +288,8 @@ static class FirstSetupAdminChecks
             ("Cookie なし", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body), 403, "session"),
             ("X-CSRF-TOKEN なし", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: r.Auth), 400, "csrf"),
             ("CSRF Cookie なし", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: session, csrf: r.Csrf), 400, "csrf"),
-            ("トークン改変", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: r.Auth, csrf: r.Csrf[..^2] + "xx"), 400, "csrf"),
+            // 改変は先頭の1文字を必ず別の文字へ替える（末尾を固定文字で替えると、たまたま同じ値・同じ復号結果になって有効なまま通り、まれに落ちる）。
+            ("トークン改変", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: r.Auth, csrf: (r.Csrf[0] == 'A' ? 'B' : 'A') + r.Csrf[1..]), 400, "csrf"),
             ("項目の欠落", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary") }), r.Auth, r.Csrf), 400, "input"),
             ("未知の項目", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName, admin = "1" }), r.Auth, r.Csrf), 400, "input"),
             ("operationId が16進32桁でない", () => r.Admin(Email("boundary"), op: "not-hex"), 400, "input"),

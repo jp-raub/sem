@@ -424,7 +424,8 @@ static class FirstSetupCodeChecks
             ("セッションなし", h.Send(HttpMethod.Post, SessionRoute, body, cookie: Value(csrfSet), csrf: token), 403, "session"),
             ("X-CSRF-TOKEN なし", h.Send(HttpMethod.Post, SessionRoute, body, cookie: both), 400, "csrf"),
             ("CSRF Cookie なし", h.Send(HttpMethod.Post, SessionRoute, body, cookie: session, csrf: token), 400, "csrf"),
-            ("トークン改変", h.Send(HttpMethod.Post, SessionRoute, body, cookie: both, csrf: token[..^2] + "xx"), 400, "csrf"),
+            // 改変は先頭の1文字を必ず別の文字へ替える（末尾を固定文字で替えると、たまたま同じ値・同じ復号結果になって有効なまま通り、まれに落ちる）。
+            ("トークン改変", h.Send(HttpMethod.Post, SessionRoute, body, cookie: both, csrf: (token[0] == 'A' ? 'B' : 'A') + token[1..]), 400, "csrf"),
             ("Origin 不一致", h.Send(HttpMethod.Post, SessionRoute, body, cookie: both, csrf: token, origin: "https://evil.invalid"), 403, "origin"),
             ("JSON でない", h.Send(HttpMethod.Post, SessionRoute, body, cookie: both, csrf: token, contentType: "text/plain"), 415, "input"),
             ("未知の項目", h.Send(HttpMethod.Post, SessionRoute, "{\"operationId\":\"a\",\"x\":\"y\"}", cookie: both, csrf: token), 400, "input"),
