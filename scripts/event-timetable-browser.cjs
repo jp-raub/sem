@@ -325,6 +325,18 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check(songs(E1).some(x => x.Title === SECRET + '競合') && songs(E1).some(x => x.Title === '他画面アルファ') && songs(E1).find(x => x.Title === '他画面ベータ')?.Artist === 'SENT重ね', '確認して保存し直すと成功（他画面の更新と下書きの両方が残る。同じ行でも、自分が変えていない項目は他画面の値のまま）');
  await page.locator('#cancel-edit').click();
 
+ // 7b. ほかの人が行を削除していた場合：削除を優先し、反映しなかった編集の行の名前を知らせる（入力が黙って消えない）。
+ await enter(E1);
+ await rowRef('他画面ベータ').click(); await page.waitForSelector('[name=Artist]'); await fill({ Artist: 'SENT削除済み' }); await apply();
+ const gone = await ttApi(E1, (ed, b) => { const r = b.rows.find(x => x.title === '他画面ベータ'); b.rows = b.rows.filter(x => x !== r); b.deleted = [r.id]; });
+ check(gone.status === 200, '（前提）別画面が、自分の下書きで編集中の行を削除する');
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('他の操作で更新されています'));
+ await page.locator('#timetable-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
+ check((await page.locator('#edit-status').textContent()).includes('ほかの人が削除した行への編集は反映していません：「他画面ベータ」') && !(await titles()).includes('他画面ベータ') && await page.locator('#edit-status').getAttribute('role') === 'alert', '削除された行への編集は反映せず、どの行かを知らせる');
+ await page.locator('#cancel-edit').click();
+
  // ================= 8. 概要・フェーズ・タイムテーブルの3つを同時に変更して保存：順序・二重クリック・途中失敗の明示 =================
  const ovOpen = async () => { await page.locator('#overview').click(); await page.waitForSelector('.overview-layout'); };
  const ovSet = async map => { await ovOpen(); if (await page.locator('#dialog-body [name=Location]').inputValue() === '') await page.locator('#dialog-body [name=Location]').fill('合成会場'); for (const [name, value] of Object.entries(map)) await page.locator('#dialog-body [name=' + name + ']').fill(value); await page.locator('#modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open); };
