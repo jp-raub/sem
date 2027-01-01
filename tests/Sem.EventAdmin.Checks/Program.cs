@@ -9,6 +9,10 @@ if (args.Length == 1 && args[0] == "--header-image") {
     await HeaderImageChecks.RunAsync(); // ヘッダー画像の保存・削除（反復用）
     Console.WriteLine($"ヘッダー画像API {Checks.Count}検査: 成功（合成データ・一時SQLiteのみ）"); return;
 }
+if (args.Length == 1 && args[0] == "--manual-through") {
+    await ManualNotificationChecks.RunThroughAsync(); // 任意通知の通し（反復用）
+    Console.WriteLine($"任意通知の通し {Checks.Count}検査: 成功（合成データ・偽の送信器のみ）"); return;
+}
 if (args.Length == 1 && args[0] == "--audit") {
     await using var h = await Harness.StartAsync();
     await AuditChecks.RunAsync(h); await AuditChecks.RunLimitAsync(h); // イベント監査ログ（T56。反復用）

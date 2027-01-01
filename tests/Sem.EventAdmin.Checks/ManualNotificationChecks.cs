@@ -1,11 +1,14 @@
 #pragma warning disable EF1002 // 表名・列名は固定の検査用（利用者入力を含まない）
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sem.Authentication;
+using Sem.Authentication.Mail;
 using Sem.Web.Core;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
+using Sem.Web.Runtime.PushDelivery;
 using static Checks;
 
 /// <summary>
@@ -61,6 +64,7 @@ static class ManualNotificationChecks
         await RunRollbackAsync();
         await RunLimitsAsync();
         await RunCapAsync();
+        await RunThroughAsync();
     }
 
     static async Task RunMainAsync()
@@ -393,5 +397,55 @@ static class ManualNotificationChecks
         var over = await c.Post(Url(E1), Send("上限超え", "本文"));
         Check(over.Code == 409 && Code(over) == "recipientLimit" && RoleChecks.Changed(before, await RoleChecks.All(h)) == "", "宛先1001人は409 recipientLimit（何も書かない）");
         Check((await c.Send(HttpMethod.Post, Prev(E1), "{}")).Json().GetProperty("recipientCount").GetInt32() == 1001, "プレビューは実人数（1001）を返し、送れるのは1000まで（recipientMax）");
+    }
+
+    sealed class ThroughMail : ISemEmailSender
+    {
+        public readonly ConcurrentQueue<(string To, string Subject, string Body)> Calls = new();
+        public Task<EmailSendOutcome> SendAsync(OutgoingEmail mail, CancellationToken ct) { Calls.Enqueue((mail.Recipient, mail.Subject, mail.TextBody)); return Task.FromResult(EmailSendOutcome.Accepted); }
+    }
+
+    sealed class ThroughPush : IPushSender
+    {
+        public Task<PushSendResult> SendAsync(PushTarget target, CancellationToken ct) => Task.FromResult(new PushSendResult(PushSendOutcome.Accepted));
+    }
+
+    /// <summary>
+    /// 通しの検査：管理者が実HTTPで任意通知を「メールでも送る」で送り、そのあと製品の通知ワーカーを回すと、宛先へ実際にメールが1通だけ届く。
+    /// 送る側（APIが積む）と送信側（ワーカー）を別々に見るだけだと、積んだのに保存していない・宛先が違うといった継ぎ目の欠けを見逃すため。合成データ・偽の送信器だけ。
+    /// </summary>
+    public static async Task RunThroughAsync()
+    {
+        await using var h = await Harness.StartAsync(o => { o.ManualNotificationUserPermitLimit = 100000; o.ManualNotificationPreviewUserPermitLimit = 100000; o.ManualNotificationHistoryUserPermitLimit = 100000; });
+        var manager = await h.SeedUser("mt-manager"); var pa = await h.SeedUser("mt-pa"); var other = await h.SeedUser("mt-other");
+        await SeedEvent(h, E1, manager); await SeedEvent(h, E2, manager);
+        var pb = await h.SeedUser("mt-pb");
+        // 一般の参加者に見えるイベントにする（非表示のイベントには、受け付けても送信時に NotVisible で送らない）。
+        await h.Db(async d =>
+        {
+            var hidden = await d.Set<EventPhase>().SingleAsync(x => x.Id == E1 + ":hidden"); hidden.IsActive = false;
+            d.Set<EventPhase>().Add(new EventPhase { Id = E1 + ":view", EventId = E1, Kind = "View", Name = "閲覧", MaxPicks = 0, IsActive = true, SortOrder = 1 });
+            var ev = await d.SessionEvents.SingleAsync(x => x.Id == E1); ev.PhaseKind = "View"; ev.ManualPhaseOverride = true;
+            await d.SaveChangesAsync();
+        });
+        await Perform(h, E1, pa, "a"); await Perform(h, E1, pb, "b"); await Perform(h, E2, other, "o");
+        // 任意通知のメールは本人の明示の受け取り（ManualMailOptedIn）だけが対象。paだけ受け取る設定にする（pbは行なし＝受け取らない）。
+        await h.Db(async d => { d.Set<UserNotificationPreference>().Add(new UserNotificationPreference { UserId = pa.Id, ManualMailOptedIn = true, Version = 1 }); await d.SaveChangesAsync(); });
+        var (cm, _) = await h.Login(manager); await cm.Csrf();
+        var mail = new ThroughMail();
+        var worker = new NotificationWorker(h.App.Services.GetRequiredService<IServiceScopeFactory>(), h.Clock, new ThroughPush(), mail);
+        var title = "通しの件名 " + Sentinel;
+        var send = Send(title, "通しの本文"); send["mail"] = true;
+        var r = await cm.Post(Url(E1), send);
+        Check(r.Code == 200 && r.Json().GetProperty("mail").GetBoolean(), "（通し）メールでも送る送信が受け付けられる。実際：" + r.Code + " " + r.Body);
+        h.Clock.Advance(TimeSpan.FromMinutes(11));
+        await worker.RunOnceAsync(CancellationToken.None);
+        var calls = mail.Calls.ToArray();
+        var paMail = await h.Db(d => d.Users.AsNoTracking().Where(u => u.Id == pa.Id).Select(u => u.Email!).SingleAsync());
+        Check(calls.Length == 1 && calls[0].To == paMail && calls[0].Subject.Contains(Sentinel),
+            "（通し）任意通知のメールが宛先（参加登録者）へ実際に1通送られる。実際：" + string.Join(" | ", calls.Select(c => c.To + "/" + c.Subject))
+            + "／積まれた配信=" + string.Join(",", await h.Db(d => d.Set<ManualNotificationMailDelivery>().AsNoTracking().Select(x => x.Status + ":" + x.Error).ToListAsync())));
+        await worker.RunOnceAsync(CancellationToken.None);
+        Check(mail.Calls.Count == 1, "（通し）もう一度ワーカーを回しても、メールは増えない");
     }
 }
