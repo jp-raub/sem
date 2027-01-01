@@ -33,6 +33,8 @@
     if(!KINDS[kind]||field.dataset[MARK]||!field.parentNode)return;
     field.dataset[MARK]='true';
     // date／time は入力欄そのものがネイティブの選択UIを持つ。画面の構造・寸法を変えないため、ボタンは足さず、欄を押したときにも選択UIを開く。
+    // 日付の年は4桁で止め、月・日へ進ませる（上限が無いと、年の欄が6桁まで受け付けて「202701」のようになり、日が空のまま残る）。
+    if(kind==='date'&&!field.max)field.max='9999-12-31';
     if(kind!=='datetime'){
       field.addEventListener('click',()=>{if(!field.disabled&&!field.readOnly)show(field);});
       return;
@@ -83,5 +85,14 @@
   const observer=new MutationObserver(()=>scan(document.body));
   const start=()=>{scan(document.body);observer.observe(document.body,{childList:true,subtree:true});};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
-  window.SemPicker={enhance:scan,toNative,toText};
+  // 日付欄（type=date）の入力が不完全・範囲外のときの注意文（問題がなければ空）。絞り込みの前に呼び、不完全なまま条件を無視して全件を出さないようにする。
+  // 不完全＝年・月・日のどれかが空のまま（validity.badInput。値は空に見える）。name＝欄の呼び名（例：期間の開始日）。
+  function dateProblem(input,name){
+    if(!input||input.type!=='date')return '';
+    const n=name||input.getAttribute('aria-label')||'日付';
+    if(input.validity.badInput)return n+'が途中です。年・月・日をそろえて入力してください。';
+    if(input.validity.rangeOverflow||input.validity.rangeUnderflow)return n+'が範囲外です。日付を確かめてください。';
+    return '';
+  }
+  window.SemPicker={enhance:scan,toNative,toText,dateProblem};
 })();

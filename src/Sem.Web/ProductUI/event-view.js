@@ -1546,7 +1546,7 @@ window.SemEventView=(()=>{
   const retry=root.querySelector('#audit-retry'),reload=root.querySelector('#audit-reload');if(retry)retry.onclick=()=>auFetch(s);if(reload)reload.onclick=()=>auFetch(s,{keep:true});
   const more=root.querySelector('#audit-more');if(more)more.onclick=()=>{if(!s.more)auFetch(s,{more:true});};
   const form=root.querySelector('#audit-period');if(form){const err=form.querySelector('#audit-period-error'),val=id=>form.querySelector(id).value;
-   form.onsubmit=e=>{e.preventDefault();const fq={actor:val('#audit-actor'),from:val('#audit-from'),to:val('#audit-to')},bad=(fq.from&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.from))||(fq.to&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.to))||(fq.from&&fq.to&&fq.from>fq.to);
+   form.onsubmit=e=>{e.preventDefault();for(const id of['#audit-from','#audit-to']){const m=window.SemPicker?.dateProblem(form.querySelector(id));if(m){err.hidden=false;err.textContent=m;form.querySelector(id).setAttribute('aria-invalid','true');form.querySelector(id).focus();return;}}const fq={actor:val('#audit-actor'),from:val('#audit-from'),to:val('#audit-to')},bad=(fq.from&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.from))||(fq.to&&!/^\d{4}-\d{2}-\d{2}$/.test(fq.to))||(fq.from&&fq.to&&fq.from>fq.to);
     if(bad){err.hidden=false;err.textContent='期間の開始日が終了日より後になっています。日付を確かめてください。';form.querySelector('#audit-from').setAttribute('aria-invalid','true');return;}
     s.fq=fq;s.filter='';auFetch(s);};
    const clear=form.querySelector('#audit-clear');clear.onclick=()=>{s.fq={actor:'',from:'',to:''};s.filter='';auFetch(s);};}
