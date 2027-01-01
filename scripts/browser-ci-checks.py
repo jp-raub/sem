@@ -65,7 +65,7 @@ class BrowserCiChecks(unittest.TestCase):
         main = self.workflow.split('  integration-checks-dotnet:\n', 1)[0]
         stages = [x for x in main.split('      - name: ')[1:] if 'Sem.Notification.Checks' in x]
         self.assertEqual(len(stages), 1)
-        self.assertIn('        timeout-minutes: 3\n', stages[0])  # WP25 PR⑪：日次ダイジェストの検査を足してローカル約70秒になったため、2分→3分
+        self.assertIn('        timeout-minutes: 5\n', stages[0])  # WP25 PR⑪：日次ダイジェストの検査を足してローカル約70秒になったため、2分→3分  # 実測155〜165秒で3分に届いたため5分（CIの遅い環境で落ちた）。検査の中身は変えない
         self.assertEqual(stages[0].count('scripts/run-dotnet-checks.sh 2 Sem.Notification.Checks@a Sem.Notification.Checks@b'), 1)  # 2区画を別プロセスで並列に実行する
         self.assertIn('if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then', stages[0])
         self.assertEqual(self.workflow.count('Sem.Notification.Checks'), 2)
@@ -492,7 +492,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 演奏登録UI（WP15 PR③b）もジョブを増やさず、acceptance-browser-events の専用stepで実行し、個別の上限（3分）を持つ。
         stage = self.job_events.split("      - name: 演奏登録UI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_EVENT_ENTRY: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: 5\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_events.count('SEM_FOCUSED_EVENT_ENTRY'), 1)
@@ -591,7 +591,7 @@ class BrowserCiChecks(unittest.TestCase):
         # 本人による登録の取り消しUIも acceptance-browser-focused の専用stepで実行し、個別の上限（3分）を持つ。
         stage = self.job_focused.split("      - name: 本人による登録の取り消しUI", 1)[1].split('      - name: ', 1)[0]
         self.assertIn("SEM_FOCUSED_SELF_RELEASE: '1'", stage)
-        self.assertRegex(stage, r'\n        timeout-minutes: 3\n')
+        self.assertRegex(stage, r'\n        timeout-minutes: 5\n')
         self.assertIn('run: node scripts/product-authentication-browser.cjs', stage)
         self.assertIn("steps.auth-scope.outputs.storage != 'false'", stage)
         self.assertEqual(self.job_focused.count('SEM_FOCUSED_SELF_RELEASE'), 1)

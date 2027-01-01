@@ -72,7 +72,7 @@ jobs:
           for n in $(seq 1 40); do curl -fsS http://127.0.0.1:8765/health/live && break; sleep 1; done
           python3 scripts/runtime-checks.py http://127.0.0.1:8765 "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - name: Push送信基盤と任意通知のPush配信（偽の送信器・loopbackの偽サーバー・一時SQLite。VAPID署名・各状態の分類・SSRF遮断・受付とワーカーの遷移・再確認・並列claim。実Push送信・実端末到達は未確認）
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           if [[ "${{ steps.scope.outputs.storage }}" == "true" ]]; then
@@ -198,7 +198,7 @@ jobs:
         run: node scripts/authentication-native-browser.cjs
       - name: 実製品の接続UI・認証・保全・再起動を合成HTTPSで検証
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 12
+        timeout-minutes: 18
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
@@ -288,7 +288,7 @@ jobs:
         run: scripts/ci-build-diag.sh dotnet publish tests/Sem.Authentication.Fixture -c Release -o /tmp/sem-auth-fixture
       - name: 本人側の復旧UIを合成ホスト・仮想認証器の実暗号検証で確認（実メール・実機・運用者コマンドは未確認）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
@@ -312,7 +312,7 @@ jobs:
         run: node scripts/product-authentication-browser.cjs
       - name: 本人による登録の取り消しUI（自分の登録欄・理由つきの申請・取り下げ・承認と却下・各エラー・結果不明の再送・受付期間外は申請できない・観覧のみの取り消し）を実製品ホスト・合成DB・仮想認証器で確認（管理者への即時通知・解除メールは未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
@@ -709,7 +709,7 @@ jobs:
         run: node scripts/product-authentication-browser.cjs
       - name: 演奏登録UI（空き枠の選択・設問回答・コメント同時投稿・先着負け・各409・観覧のみの申込み）を実製品ホスト・合成DB・仮想認証器で確認（代理登録・回答のみ更新・コメントのみ投稿は未接続。実機・実volume・公開環境は未確認）
         if: steps.auth-scope.outputs.storage != 'false'
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           SEM_PRODUCT_DLL: /tmp/sem/Sem.Web.dll
           SEM_AUTH_FIXTURE_DLL: /tmp/sem-auth-fixture/Sem.Authentication.Fixture.dll
