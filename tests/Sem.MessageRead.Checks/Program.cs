@@ -353,6 +353,11 @@ Check((await gq.Get("/api/ui/events/ev-confirm/notifications/manual/op-btn/answe
 // 削除したセットは一覧から消えるが、送信済みの設問は残る
 Check((await gq.Post(Sets + "/" + setId + "/delete", new { })).Code == 200 && (await gq.Get(Sets)).Json().GetProperty("sets").EnumerateArray().All(x => x.GetProperty("id").GetString() != setId), "セットを削除すると一覧から消える");
 Check((await hk.Get(List + "/" + Mid("op-q", hank.Id))).Json().GetProperty("questions").GetArrayLength() == 2, "セットを消しても送信済みの通知の設問は残る");
+// 操作履歴：作成・変更・削除がそれぞれ1行、だれが・どのセットを・どうしたかだけ残る。拒否（403・400）では残らず、設問の本文も書かない。
+var setAudits = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.EntityId == "notice-question-set:" + setId).OrderBy(a => a.At).ThenBy(a => a.Action).ToListAsync());
+Check(setAudits.Select(a => a.Action).Order().SequenceEqual(new[] { "NoticeQuestionSetCreated", "NoticeQuestionSetDeleted", "NoticeQuestionSetUpdated" }) && setAudits.All(a => a.ActorId == gina.Id && a.Detail != null && a.Detail.Contains("設問セット") && !a.Detail.Contains("参加できますか")),
+    "設問セットの作成・変更・削除が操作履歴（監査）に1行ずつ残る（操作者・対象のセット・内容。設問の本文は書かない）。実際：" + string.Join(",", setAudits.Select(a => a.Action)));
+Check(!(await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Action.StartsWith("NoticeQuestionSet")).Select(a => a.Detail).ToListAsync())).Any(x => x != null && x.Contains("改ざん")), "拒否された操作（他人による共有セットの更新は403）では操作履歴を残さない");
 
 // ---- 要確認通知：送付先の条件（QRC6。既存の宛先表から未確認者・未回答者を引く。migrationなし） ------------------------------------
 await h.Db(async d =>

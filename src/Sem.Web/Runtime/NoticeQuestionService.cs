@@ -106,6 +106,7 @@ public static class NoticeQuestionRules
 /// </summary>
 public sealed class NoticeQuestionService(ApplicationDbContext db, TimeProvider clock)
 {
+    public const string CreatedAction = "NoticeQuestionSetCreated", UpdatedAction = "NoticeQuestionSetUpdated", DeletedAction = "NoticeQuestionSetDeleted", EntityPrefix = "notice-question-set:";
     public const int MaxRecipientAnswers = 1000;
     sealed class Abort(NoticeAnswerResult result) : Exception { public NoticeAnswerResult Result { get; } = result; }
 
@@ -175,6 +176,9 @@ public sealed class NoticeQuestionService(ApplicationDbContext db, TimeProvider 
         }
         var questions = input.Questions.Select((q, i) => new NoticeQuestion { Id = Guid.NewGuid().ToString(), SetId = set.Id, Text = q.Text, Type = q.Type, Required = q.Required, SortOrder = i }).ToArray();
         db.NoticeQuestions.AddRange(questions);
+        // 操作履歴：だれが・どのセットを・どうしたか（設問の本文は書かない）。セットはイベントに属さず、作成者のものか共有のもの（サービス全体）なので、システムの操作として残す。
+        db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = s.UserId, Action = input.Id is null ? CreatedAction : UpdatedAction, EntityId = EntityPrefix + set.Id, At = now,
+            Detail = $"設問セット「{AuditDetailText.Name(set.Name)}」を" + (input.Id is null ? "作成" : "変更") + $"（設問{questions.Length}件・共有：{(set.Shared ? "する" : "しない")}）" });
         await db.SaveChangesAsync(ct);
         return new NoticeAnswerResult(NoticeQuestionStatus.Ok, Set: View(set, questions, s.UserId, isAdmin));
     }, st => new NoticeAnswerResult(st), ct);
@@ -188,6 +192,8 @@ public sealed class NoticeQuestionService(ApplicationDbContext db, TimeProvider 
         if (set is null || !CanView(set, s.UserId)) return new NoticeAnswerResult(NoticeQuestionStatus.NotFound);
         if (!CanEdit(set, s.UserId, isAdmin)) return new NoticeAnswerResult(NoticeQuestionStatus.Forbidden);
         set.DeletedAt = clock.GetUtcNow().ToUnixTimeSeconds();
+        db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = s.UserId, Action = DeletedAction, EntityId = EntityPrefix + set.Id, At = set.DeletedAt.Value,
+            Detail = $"設問セット「{AuditDetailText.Name(set.Name)}」を削除" });
         await db.SaveChangesAsync(ct);
         return new NoticeAnswerResult(NoticeQuestionStatus.Ok);
     }, st => new NoticeAnswerResult(st), ct);
