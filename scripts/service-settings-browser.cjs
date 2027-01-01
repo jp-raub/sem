@@ -439,6 +439,11 @@ async function pushServiceSection(c) {
  // ---- 1b 通知メール送信履歴（履歴のページ）：件数7種・記録なしの文言。宛先・本文は出さない ----
  await readBudget(20); await page.goto(c.base + '/#/admin/history'); await page.reload(); await page.waitForSelector('#admin-delivery-failures');
  check(await page.locator('#admin-delivery-failures h2').textContent() === '通知メール送信履歴' && await page.locator('#global-audit h2').textContent() === '操作履歴' && await page.locator('#history-approval-list h2').textContent() === '監査履歴', '履歴のページに「操作履歴」「監査履歴」「通知メール送信履歴」の枠が出る');
+ { // 通知メール送信履歴の期間も同じ：年は4桁まで、途中のまま「絞り込む」を押したら注意を出して条件を変えない
+  const f = page.locator('#delivery-filter-from'); await f.focus(); await page.keyboard.type('0102');
+  await page.click('#delivery-filter-apply');
+  check((await f.getAttribute('max')) === '9999-12-31' && (await page.locator('#delivery-filter-error').textContent()) === '期間の開始日が途中です。年・月・日をそろえて入力してください。', '通知メール送信履歴でも、期間が途中のまま絞り込むと注意を出す（上限9999-12-31）');
+ }
  // ---- 1c 操作履歴の詳細（モーダル）と監査履歴（承認・否認の記録はまだ無い）：状態データが無い行は「記録されていません」を示す ----
  await page.waitForSelector('#global-audit tbody tr');
  check(await page.locator('#global-audit thead th').allTextContents().then(h => h.join(',') === '時刻,操作者,操作項目1,操作項目2,操作内容,詳細'), '操作履歴の列は 時刻・操作者・操作項目1・操作項目2・操作内容・詳細');
@@ -470,6 +475,19 @@ async function pushServiceSection(c) {
   await page.fill('#global-audit-filter [name=from]', '2031-02-01'); await page.fill('#global-audit-filter [name=to]', '2031-01-01');
   await page.click('#global-audit-apply');
   check(await page.locator('#global-audit-filter-error').isVisible(), '期間の開始日が終了日より後なら、取得せずに示す');
+  { // 期間の日付入力：年は4桁で止まり、途中のまま絞り込むと注意を出して取得しない（条件を無視して全件を出さない）
+   const from = page.locator('#global-audit-filter [name=from]'), err = page.locator('#global-audit-filter-error');
+   await page.click('#global-audit-clear'); await from.focus(); await page.keyboard.type('0102202701');
+   check(/^\d{4}-\d{2}-\d{2}$/.test(await from.inputValue()) && (await from.getAttribute('max')) === '9999-12-31', '期間の日付の年は4桁までで、上限（9999-12-31）を持つ');
+   await page.click('#global-audit-clear');
+   await page.waitForSelector('#global-audit tbody tr'); await from.focus(); await page.keyboard.type('0102');
+   let sent = 0; const onReq = r => { if (r.url().includes('/api/ui/admin/audit')) sent++; }; page.on('request', onReq);
+   await page.click('#global-audit-apply'); await page.waitForTimeout(800); page.off('request', onReq);
+   check(await err.isVisible() && (await err.textContent()) === '期間（開始日）が途中です。年・月・日をそろえて入力してください。' && (await from.getAttribute('aria-invalid')) !== null, '期間の日付が途中のまま絞り込むと、どの欄を直すか分かる注意を出す');
+   check(sent === 0, '途中の日付では絞り込みを実行しない（条件を無視した全件表示にしない）');
+   await from.focus(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); await page.keyboard.press('Delete');
+   await page.click('#global-audit-clear');
+  }
   await page.click('#global-audit-clear');
   await page.selectOption('#history-approval-list-filter [name=result]', 'Approved');
   await page.click('#history-approval-list-apply');
