@@ -488,7 +488,7 @@ window.SemEventView=(()=>{
    c1.textContent=(x.displayName||'（名前なし）')+' さん';c2.textContent=(x.target==='spectator'?'観覧のみの申込み':(x.songTitle||'')+' / '+(x.partName||'')+'の登録')+'の取り消しを申請';c3.className='tiny';c3.style.whiteSpace='pre-wrap';c3.textContent='理由：'+x.reason;
    const ok=document.createElement('button'),ng=document.createElement('button');ok.type=ng.type='button';ok.className='compact primary';ng.className='compact';ok.textContent='承認して取り消す';ng.textContent='却下';
    ok.onclick=()=>srAct(options,v,x.id,'decision',true);ng.onclick=()=>srAct(options,v,x.id,'decision',false);
-    if(x.mine===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='blocked';n.textContent='自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';c4.append(n);}else c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
+    if(x.mine===true&&x.selfApprovable===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='sole';n.textContent='ほかに承認できる管理者がいないため、自分で承認できます（履歴に「自己承認」と残ります）。却下はできません。';ok.textContent='自己承認して取り消す';c4.append(n,' ',ok);}else if(x.mine===true){const n=document.createElement('span');n.className='tiny muted';n.dataset.selfDecision='blocked';n.textContent='自分の申請は、承認も却下もできません。ほかの管理者に判断を依頼してください。';c4.append(n);}else c4.append(ok,' ',ng);tr.append(c1,c2,c3,c4);tb.append(tr);}
   tbl.append(tb);box.append(tbl);}
  async function srAct(options,v,id,kind,approve){if(srState.busy)return;srState.busy=true;
   let r;try{r=await overviewSend(v.id,kind==='cancel'?'{}':JSON.stringify({approve}),'my-release-requests/'+encodeURIComponent(id)+'/'+kind,{});}catch{r={status:0};}

@@ -261,7 +261,30 @@ static class SelfReleaseChecks
             "管理者は自分の取り消し申請を承認も却下もできない（409 selfDecision・申請と登録は変わらない）");
         var ownList = (await mg.Get($"/api/ui/events/{E}/my-release-requests")).Json().GetProperty("requests").EnumerateArray().Single(x => x.GetProperty("id").GetString() == reqOwnId);
         Check(ownList.GetProperty("mine").GetBoolean(), "管理者向けの一覧では自分の申請に mine=true が付く（画面が判断ボタンを出さない）");
-        await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/cancel", new Dictionary<string, object?>());
+        Check(!ownList.GetProperty("selfApprovable").GetBoolean(), "ほかに承認できる管理者がいるあいだは selfApprovable=false");
+        // QEX3=B：申請者以外に承認できる管理者（有効な全体管理者・担当管理者）がいないときだけ、承認に限り自分で承認できる（履歴に「自己承認（ほかに承認者なし）」）。
+        var others = await h.Db(async d => await d.Users.Where(x => x.Id != mgr.Id && x.Enabled).Select(x => x.Id).ToListAsync());
+        await h.Db(async d => await d.Users.Where(x => x.Id != mgr.Id && (x.IsAdmin || d.EventAdmins.Any(a => a.EventId == E && a.UserId == x.Id))).ExecuteUpdateAsync(u => u.SetProperty(x => x.Enabled, false)));
+        var soleList = (await mg.Get($"/api/ui/events/{E}/my-release-requests")).Json().GetProperty("requests").EnumerateArray().Single(x => x.GetProperty("id").GetString() == reqOwnId);
+        var soleReject = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/decision", new Dictionary<string, object?> { ["approve"] = false });
+        var rowBefore = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqOwnId));
+        Check(soleList.GetProperty("selfApprovable").GetBoolean() && soleReject.Code == 409 && Code(soleReject) == "selfDecision" && rowBefore.Status == "Pending", "ほかに承認者がいなければ selfApprovable=true。ただし却下は常にできない（409 selfDecision・変わらない）");
+        var soleApprove = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwnId}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        var soleRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqOwnId));
+        var soleRec = await h.Db(async d => await d.ApprovalRecords.AsNoTracking().SingleAsync(x => x.RequestId == reqOwnId));
+        Check(soleApprove.Code == 200 && soleRow.Status == "Approved" && soleRow.DecidedBy == mgr.Id && soleRow.Reason == "", "自己承認：申請が承認済みになる");
+        Check(string.IsNullOrEmpty((await Own(h, S("s1", "gt"))).User), "自己承認：登録が外れる");
+        Check(soleRec.ApplicantId == mgr.Id && soleRec.ReviewerId == mgr.Id && soleRec.Result == "Approved", "自己承認：履歴の申請者・確認者・結果");
+        Check(soleRec.Summary.Contains("自己承認（ほかに承認者なし）"), "自己承認：履歴の要約 " + soleRec.Summary);
+        Check(soleApprove.Code == 200 && soleRow.Status == "Approved" && soleRow.DecidedBy == mgr.Id && soleRow.Reason == "" && string.IsNullOrEmpty((await Own(h, S("s1", "gt"))).User)
+            && soleRec.ApplicantId == mgr.Id && soleRec.ReviewerId == mgr.Id && soleRec.Result == "Approved" && soleRec.Summary.Contains("自己承認（ほかに承認者なし）"),
+            "ほかに承認者がいなければ、自分の取り消し申請を承認できる（登録が外れ、承認の履歴に「自己承認（ほかに承認者なし）」と残る）");
+        await h.Db(async d => await d.Users.Where(x => others.Contains(x.Id)).ExecuteUpdateAsync(u => u.SetProperty(x => x.Enabled, true)));
+        await Assign(h, S("s1", "gt"), mgr, cu);
+        var reqOwn2 = (await Mine(mg, E, [S("s1", "gt")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;
+        var backBlocked = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwn2}/decision", new Dictionary<string, object?> { ["approve"] = true });
+        Check(backBlocked.Code == 409 && Code(backBlocked) == "selfDecision", "ほかの管理者が有効に戻れば、自分の申請は再び承認できない");
+        await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqOwn2}/cancel", new Dictionary<string, object?>());
         // 他のイベントの管理者・判断の対象外
         var other = await mg.Post($"/api/ui/events/{E2}/my-release-requests/{reqC}/decision", new Dictionary<string, object?> { ["approve"] = true });
         Check(other.Code == 404, "担当でないイベントでは判断できない（404）");

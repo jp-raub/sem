@@ -5,11 +5,11 @@ using Sem.Web.Data;
 namespace Sem.Web.Runtime;
 
 /// <summary>取り消しの申請1件の表示用。<c>Reason</c>・<c>DisplayName</c>・曲名・パート名は担当管理者（または全体管理者）にだけ返す。</summary>
-public sealed record SelfReleaseRequestView(string Id, string Target, string Status, long CreatedAt, string? Reason = null, string? DisplayName = null, string? SongTitle = null, string? PartName = null, bool Mine = false)
+public sealed record SelfReleaseRequestView(string Id, string Target, string Status, long CreatedAt, string? Reason = null, string? DisplayName = null, string? SongTitle = null, string? PartName = null, bool Mine = false, bool SelfApprovable = false)
 {
     /// <summary>応答の形。管理権限があるときだけ、理由・表示名・曲名・パート名を含める。</summary>
     public object ToJson(bool manage) => manage
-        ? new { id = Id, target = Target, status = Status, createdAt = CreatedAt, reason = Reason, displayName = DisplayName, songTitle = SongTitle, partName = PartName, mine = Mine }
+        ? new { id = Id, target = Target, status = Status, createdAt = CreatedAt, reason = Reason, displayName = DisplayName, songTitle = SongTitle, partName = PartName, mine = Mine, selfApprovable = SelfApprovable }
         : new { id = Id, target = Target, status = Status, createdAt = CreatedAt };
 }
 
@@ -168,10 +168,11 @@ public sealed partial class EventEntryService
                                    join sg in db.Songs.AsNoTracking() on p.SongId equals sg.Id
                                    join d in db.EventPartDefinitions.AsNoTracking() on p.PartDefinitionId equals d.Id
                                    select new { p.Id, Song = sg.Title, Part = d.Name }).ToDictionaryAsync(x => x.Id, StringComparer.Ordinal, ct);
+                var sole = rows.Any(x => x.UserId == s.UserId) && await OnlyRequesterCanApproveAsync(db, eventId, s.UserId, ct);
                 foreach (var x in rows)
                 {
                     parts.TryGetValue(x.Target, out var pt);
-                    views.Add(new(x.Id, x.Target, x.Status, x.CreatedAt, x.Reason, names.GetValueOrDefault(x.UserId, ""), pt?.Song, pt?.Part, x.UserId == s.UserId));
+                    views.Add(new(x.Id, x.Target, x.Status, x.CreatedAt, x.Reason, names.GetValueOrDefault(x.UserId, ""), pt?.Song, pt?.Part, x.UserId == s.UserId, x.UserId == s.UserId && sole));
                 }
             }
             await snapshot.CommitAsync(ct);
@@ -196,6 +197,14 @@ public sealed partial class EventEntryService
         }, ct);
 
     /// <summary>
+    /// 申請者本人のほかに、このイベントの申請を承認できる管理者（有効・メール確認済みの全体管理者、またはこのイベントの担当管理者）がいないとき true（QEX3=B）。
+    /// 申請者本人が管理者であることは、呼び出し側（判断・一覧とも管理権限の確認済み）が前提にする。
+    /// </summary>
+    internal static async Task<bool> OnlyRequesterCanApproveAsync(ApplicationDbContext db, string eventId, string requesterId, CancellationToken ct) =>
+        !await db.Users.AsNoTracking().AnyAsync(u => u.Id != requesterId && u.Enabled && u.EmailConfirmed
+            && (u.IsAdmin || db.EventAdmins.Any(a => a.EventId == eventId && a.UserId == u.Id)), ct);
+
+    /// <summary>
     /// 申請の判断。担当管理者（または全体管理者）だけ。承認すると <see cref="ConfirmSelfReleaseAsync"/> で取り消しが確定し、却下すると登録は変わらない。どちらも理由を消去し、申請者の受信箱へ結果を知らせる（同じトランザクション）。
     /// 確認待ちでなければ409 notPending（二重判断・取り下げ後）。枠が既に別の人・観覧が既に無いときは、承認しても変更なしで申請だけ承認済みになる（結果は <c>already</c>）。
     /// </summary>
@@ -208,7 +217,13 @@ public sealed partial class EventEntryService
             var r = await db.SelfReleaseRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == requestId && x.EventId == eventId, ct);
             if (r is null) throw new Abort(new(EventEntryStatus.NotFound));
             // 管理者は、自分自身の取り消し申請を承認も却下もできない（申請はできる）。全体管理者・担当管理者のどちらにも当てはめ、何も書かない。
-            if (r.UserId == s.UserId) throw new Abort(new(EventEntryStatus.Conflict, Code: "selfDecision"));
+            // 例外（QEX3=B）：申請者以外にこのイベントを承認できる管理者（有効な全体管理者・担当管理者）がいないときだけ、承認に限り自分で承認できる。却下は常にできない（取り下げを使う）。
+            var selfApproved = false;
+            if (r.UserId == s.UserId)
+            {
+                if (!approve || !await OnlyRequesterCanApproveAsync(db, eventId, s.UserId, ct)) throw new Abort(new(EventEntryStatus.Conflict, Code: "selfDecision"));
+                selfApproved = true;
+            }
             if (r.Status != "Pending") throw new Abort(new(EventEntryStatus.Conflict, Code: "notPending"));
             if (!EventDetailReader.StoredEventValid(e!) || phase is null) throw new Abort(new(EventEntryStatus.Unprocessable));
             EventReleaseItem[]? items = null;
@@ -227,7 +242,7 @@ public sealed partial class EventEntryService
             var what = r.Target == SelfReleaseTargetSpectator ? "観覧の申込み" : "演奏パート";
             var changed = items?.Any(i => i.Status is "released" or "removed") == true;
             ApprovalRecordWriter.Add(db, ApprovalRecordWriter.SelfRelease, r.Id, eventId, r.UserId, s.UserId, approve, r.CreatedAt, at,
-                "イベント「" + AuditDetailText.Name(e!.Title, "イベント") + "」の" + what + "の取り消し", r.Reason, decisionReason);
+                "イベント「" + AuditDetailText.Name(e!.Title, "イベント") + "」の" + what + "の取り消し" + (selfApproved ? "・自己承認（ほかに承認者なし）" : ""), r.Reason, decisionReason);
             await InboxNotifications.AddAsync(db, "self-release-decision", r.Id, [r.UserId], approve ? "登録の取り消しが承認されました" : "登録の取り消しが却下されました",
                 approve ? (changed ? $"イベント「{e!.Title}」の{what}の取り消しが承認され、登録を取り消しました。" : $"イベント「{e!.Title}」の{what}の取り消しが承認されましたが、登録は既に変わっていたため変更はありません。")
                         : $"イベント「{e!.Title}」の{what}の取り消しは却下されました。登録はそのままです。詳しくは運営へご相談ください。", at, ct);
