@@ -177,7 +177,8 @@ window.SemEventPresetView=(()=>{
    st.err=true;paint(k);return;}
   if(r.status===400){st.op=null;st.unknown=false;st.msg=CODES[r.json?.code]||'入力内容を確認してください。';st.err=true;paint(k);return;}
   if(r.status===429){st.msg='操作が多すぎます。しばらく待ってからもう一度お試しください。';st.err=true;paint(k);return;}
-  if(r.status===403||r.status===404){st.msg='このプリセットを保存する権限がありません。';st.err=true;st.op=null;paint(k);return;}
+  if(r.status===403){st.msg='このプリセットを保存する権限がありません。';st.err=true;st.op=null;paint(k);return;}
+  if(r.status===404){st.msg='この区画を保存できませんでした（見つかりません）。画面を読み込み直してから、もう一度お試しください。';st.err=true;st.op=null;paint(k);return;}
   st.unknown=true;st.msg=UNKNOWN;st.err=true;paint(k);
  }
 
