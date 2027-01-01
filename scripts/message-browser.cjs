@@ -72,6 +72,19 @@ module.exports=async function({page,context,reference,base,check,database,readLi
  check(await page.locator('[data-message-open="m101"]').count()===0&&await unreadApi()===unreadBefore,'一覧から消え、既読だったので未読数は変わらない');
  await page.reload();await page.waitForSelector('[data-message-open]');
  check(await page.locator('[data-message-open="m101"]').count()===0&&exists('m101')===0,'再読み込みしても削除した通知は戻らない');
+ // 設問つきの要確認通知の回答欄（V32の不具合：ダイアログ本文は外側の<form>の中にあり、入れ子の<form>が捨てられて「回答を送信」で画面が閉じるだけになった）。
+ // 応答は模擬で、検査するのは画面の動き（閉じない・回答を1回だけ送る・結果の文言）。サーバー側の保存は EventAdmin／Notification の検査が見る。
+ console.log('本人メッセージ: 設問つきの要確認通知の回答');
+ const qBody={actorId:'synthetic-user',answers:{},body:'合成の設問つき通知',confirm:'question',confirmedAt:null,createdAt:'2030-11-14T03:00:00Z',id:'m100',isRead:true,questions:[{id:'noq:q1',required:true,text:'合成の設問',type:'YesNo'}],title:'設問つきの合成通知'};
+ const answerPosts=[];
+ await page.route('**'+api+'/m100',r=>r.request().method()==='GET'?r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(qBody)}):r.fallback());
+ await page.route('**'+api+'/m100/answers',r=>{answerPosts.push(JSON.parse(r.request().postData()||'{}'));r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({read:true,unread:0,confirmedAt:'2030-11-14T03:05:00Z'})});});
+ await page.locator('[data-message-open="m100"]').click();await page.waitForSelector('#message-answers-submit');
+ check(await page.locator('#message-answers-submit').textContent()==='回答を送信'&&await page.locator('#modal-form #message-answers').count()===1&&await page.locator('form#message-answers').count()===0,'設問つきの通知は、入れ子の<form>を使わず回答欄を出す');
+ await page.locator('#dialog-body select[data-qid]').selectOption('YES');await page.locator('#message-answers-submit').click();
+ await page.waitForFunction(()=>(document.querySelector('#message-answers-status')?.textContent||'').includes('回答を保存しました'));
+ check(await page.locator('#dialog').evaluate(d=>d.open)&&answerPosts.length===1&&answerPosts[0].answers.length===1&&answerPosts[0].answers[0].questionId==='noq:q1'&&answerPosts[0].answers[0].value==='YES'&&(await page.locator('#message-answers-status').textContent())==='回答を保存しました。確認済みです。送信後も直せます。','「回答を送信」で画面は閉じず、回答を1回送って保存の文言を出す');
+ await page.unroute('**'+api+'/m100/answers');await page.unroute('**'+api+'/m100');await closeDialog();
  const csrf2=(await(await context.request.get(base+'/api/auth/csrf')).json()).token,hdr2={Origin:base,'X-CSRF-TOKEN':csrf2,'Content-Type':'application/json'};
  const del=await context.request.post(base+api+'/other-message/delete',{headers:hdr2,data:'{}'});
  check(del.status()===404&&exists('other-message')===1&&(await context.request.post(base+api+'/m101/delete',{headers:hdr2,data:'{}'})).status()===404,'他人宛・削除済みのIDの削除は同じ404で、他人の通知は消えない');

@@ -429,14 +429,17 @@
   const rows=v.questions.map((q,i)=>{const cur=v.answers[q.id]||'';const label='<label for="nq-'+i+'">'+esc(q.text)+(q.required?'（必須）':'')+'</label>';
    const input=q.type==='YesNo'?'<select id="nq-'+i+'" data-qid="'+esc(q.id)+'"><option value="">選んでください</option><option value="YES"'+(cur==='YES'?' selected':'')+'>はい</option><option value="NO"'+(cur==='NO'?' selected':'')+'>いいえ</option></select>':'<textarea id="nq-'+i+'" data-qid="'+esc(q.id)+'" maxlength="2000" rows="3">'+esc(cur)+'</textarea>';
    return '<div class="field">'+label+input+'</div>';}).join('');
-  return '<form id="message-answers"><p class="tiny">'+(v.confirmedAt?'回答済みです（'+esc(dateText(v.confirmedAt))+'）。送信後も回答を直せます。':'この通知は、設問への回答を求めています。')+'</p>'+rows+'<div class="actions"><button type="submit" id="message-answers-submit">'+(v.confirmedAt?'回答を更新':'回答を送信')+'</button></div><p class="tiny muted" id="message-answers-status" role="status"></p></form>';
+  return '<div id="message-answers" role="group" aria-label="設問への回答"><p class="tiny">'+(v.confirmedAt?'回答済みです（'+esc(dateText(v.confirmedAt))+'）。送信後も回答を直せます。':'この通知は、設問への回答を求めています。')+'</p>'+rows+'<div class="actions"><button type="button" id="message-answers-submit">'+(v.confirmedAt?'回答を更新':'回答を送信')+'</button></div><p class="tiny muted" id="message-answers-status" role="status"></p></div>';
  }
  function bindMessageAnswers(id,token,version){
   const form=$('#message-answers');if(!form)return;
   const live=()=>token===generation&&version===messageGeneration&&dialog.open&&dialog.dataset.messageId===id;
   const say=t=>{if(live()){const p=$('#message-answers-status');if(p)p.textContent=t;}};
-  form.onsubmit=async e=>{
-   e.preventDefault();const button=$('#message-answers-submit');button.disabled=true;
+  // ダイアログの本文は外側の<form id=modal-form>の中にある。入れ子の<form>はHTMLの構文解析で捨てられ、送信ボタンが外側のフォームを送信して画面が閉じるため、
+  // ここは<form>を使わず、ボタンの押下で送る（Enterでの送信は使わない）。
+  const button=$('#message-answers-submit');if(!button)return;
+  button.onclick=async()=>{
+   button.disabled=true;
    try{
     const c=await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin'});
     if(c.status===401)return messageExpired();
