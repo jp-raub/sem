@@ -105,7 +105,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  sql.prepare('INSERT INTO EventQuestionAnswers (QuestionId, UserId, Value, UpdatedAt) VALUES (?,?,?,?)').run(e1.Q['一言'], ME, '保存済みの一言', '2031-01-01T00:00:00.000Z');
  const s1 = await slotMap(e1.E);
  await open(e1.E, T1);
- check(await page.locator('#entry-panel #questionnaire').count() === 0 && await page.locator('#apply-parts').isDisabled() && await page.locator('#apply-spectator').isEnabled() && (await page.locator('#apply-parts').textContent()) === 'パート参加を申し込み' && (await page.locator('#apply-spectator').textContent()) === '観覧のみ参加を申し込み', '表の下に2つの申込みボタン（枠未選択ならパート参加は押せず、観覧のみは押せる）。設問は申込み欄に出さない');
+ check(await page.locator('#entry-panel #questionnaire').count() === 0 && await page.locator('#apply-parts').isDisabled() && await page.locator('#apply-spectator').isEnabled() && (await page.locator('#apply-parts').textContent()) === '演奏パート参加を申し込み' && (await page.locator('#apply-spectator').textContent()) === '観覧のみ参加を申し込み', '表の下に2つの申込みボタン（枠未選択ならパート参加は押せず、観覧のみは押せる）。設問は申込み欄に出さない');
  await page.locator('#apply-spectator').click(); await subLoc.waitFor();
  check(await page.locator('#entry-dialog #questionnaire label').count() === 2 && await page.locator('#entry-dialog #questionnaire .error', { hasText: '必須' }).count() === 1, '設問フォームは申込みのモーダルに entryQuestions から描き、必須・任意を表示');
  check(await answerField(e1.Q['一言']).inputValue() === '保存済みの一言' && await answerField(e1.Q['参加できますか']).inputValue() === '', '保存済みの回答（ownAnswers）を初期表示');
@@ -399,7 +399,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  await assignTo(eB.E, sB.m['A/Vo'], ME);
  const g16 = sguard(eB.E);
  await sbudget(); await submit.click(); await page.waitForSelector('#entry-error');
- check((await errText()).includes('すでにパートに参加登録') && await page.locator('.side .result').count() === 0 && sguard(eB.E) === g16 && spec(eB.E).length === 0, '観覧 performer（409）：演奏者は観覧へ変更できないと表示し、何も書かない');
+ check((await errText()).includes('すでに演奏パートに参加登録') && await page.locator('.side .result').count() === 0 && sguard(eB.E) === g16 && spec(eB.E).length === 0, '観覧 performer（409）：演奏者は観覧へ変更できないと表示し、何も書かない');
  await toParts();
  check((await apiGet('/api/ui/events/' + eB.E)).selfState === 'performer', '観覧 performer：画面を更新して本人の状態（演奏者）を反映');
  reset(eB.E);
@@ -483,7 +483,7 @@ async function run({ page, context, reference, base, check, database, readLimits
  await open(eL.E, TL);
  await cell(sL.m['A/Vo']).click();
  await page.locator('#apply-parts').click(); await subLoc.waitFor();
- check(lockPosts.length === 1 && Object.keys(lockPosts[0]).sort().join() === 'phaseId,slotIds' && lockPosts[0].slotIds.join() === sL.m['A/Vo'] && lockPosts[0].phaseId.length > 0, '「パート参加を申し込み」で、選んだ枠だけを仮申し込み（phaseId・slotIds）として送る');
+ check(lockPosts.length === 1 && Object.keys(lockPosts[0]).sort().join() === 'phaseId,slotIds' && lockPosts[0].slotIds.join() === sL.m['A/Vo'] && lockPosts[0].phaseId.length > 0, '「演奏パート参加を申し込み」で、選んだ枠だけを仮申し込み（phaseId・slotIds）として送る');
  const lk0 = lockRows();
  check(lk0.length === 1 && lk0[0].SlotId === sL.m['A/Vo'] && lk0[0].UserId === ME && Date.parse(lk0[0].ExpiresAt) - Date.parse(lk0[0].LockedAt) === 300000 && !owner(sL.m['A/Vo']).u, '押した時点で枠を5分だけ確保する（期限＝確保＋300秒）。枠はまだ誰のものにもならない');
  const left0 = secs(await page.locator('#entry-lock-left').textContent());
