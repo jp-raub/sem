@@ -230,6 +230,9 @@ static class SelfReleaseChecks
         Check((await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqA}/decision", new Dictionary<string, object?> { ["approve"] = true })).Code == 409, "判断済みの再判断は409 notPending（二重に取り消さない）");
         var det = await a.Get($"/api/ui/events/{E}");
         Check(det.Json().GetProperty("selfState").GetString() == "performer", "他の枠が残る本人は演奏者のまま");
+        // 本人の画面の注意書き：取り消し申請が承認された記録は「取り消しが承認された」として区別し、管理者の名前は出さない（解除は名前を出さない＝QRL1）。
+        var notice = det.Json().GetProperty("proxyChanges").EnumerateArray().Select(x => x.GetProperty("kind").GetString() + "|" + (x.GetProperty("byName").ValueKind == JsonValueKind.Null ? "null" : "name") + "|" + Keys2(x)).ToArray();
+        Check(notice.Length == 1 && notice[0] == "selfRelease|null|at,byName,kind" && !det.Body.Contains(mgr.Id), "本人の詳細の proxyChanges：承認された取り消しは kind=selfRelease・byName=null（名前を出さない）");
 
         // ---- 却下：登録は変わらない／観覧のみの申請を承認 ----
         var reqR = (await Mine(a, E, [S("s2", "dr")])).Json().GetProperty("requests").EnumerateArray().Single().GetProperty("id").GetString()!;

@@ -24,7 +24,7 @@ public sealed record EventDetailView(string Id,string SiteName,string Title,stri
 public sealed record WaitlistView(bool Enabled,bool Open,string? Deadline,bool Custom,int? Position,int? Count,WaitingPerson[]? Waiters);
 public sealed record WaitingPerson(string UserId,string DisplayName,string RegisteredAt);
 /// <summary>本人だけに返す「管理者が代わりに変更した」表示（種別・日時・変更者の表示名）。理由・回答値・変更者のIDは含めない。</summary>
-public sealed record ProxyChange(string Kind,string At,string ByName);
+public sealed record ProxyChange(string Kind,string At,string? ByName);
 /// <summary>管理者だけに返す観覧申込みの一覧（解除の対象。名前・メールは含めない。名前は名簿の同じIDから引く）。</summary>
 public sealed record ManagedSpectator(string UserId,string RegisteredAt);
 public sealed record EventDetailResult(string State,EventDetailView? View=null,byte[]? Image=null);
@@ -58,7 +58,12 @@ public static class EventDetailReader
   var rows=await db.RegistrationOperations.AsNoTracking().Where(o=>o.EventId==eventId&&o.SubjectId==userId&&o.ActorId!=userId&&(o.Kind=="Register"||o.Kind=="Answers"||o.Kind=="Release"||o.Kind=="RemoveSpectator"))
    .OrderByDescending(o=>o.At).ThenBy(o=>o.Id).Take(50).Select(o=>new{o.Id,o.Kind,o.At,o.ActorId,o.ResultJson,Name=db.Users.Where(u=>u.Id==o.ActorId).Select(u=>u.DisplayName).FirstOrDefault()}).ToArrayAsync(ct);
   bool Changed(string json){try{using var d=System.Text.Json.JsonDocument.Parse(json);return d.RootElement.ValueKind!=System.Text.Json.JsonValueKind.Object||!d.RootElement.TryGetProperty("changed",out var n)||!n.TryGetInt32(out var count)||count>0;}catch(System.Text.Json.JsonException){return true;}}
-  return rows.Where(o=>o.Kind!="Answers"||Changed(o.ResultJson)).Select(o=>new ProxyChange(o.Kind=="Register"?"register":o.Kind=="Answers"?"answers":"release",EventListReader.Instant(o.At)?.ToUniversalTime().ToString("O")??o.At,AuditDetailText.Name(o.Name??"管理者")))
+  return rows.Where(o=>o.Kind!="Answers"||Changed(o.ResultJson)).Select(o=>{var at=EventListReader.Instant(o.At)?.ToUniversalTime().ToString("O")??o.At;
+    // 代理の登録・回答は操作者の表示名を出す（代理操作の設計どおり。通知メールも同じ）。解除は名前を出さない（QRL1＝A。解除メール・監査と同じ）。本人の取り消し申請を管理者が承認した記録（キーが slf:）は「取り消しが承認された」として区別する。
+    if(o.Kind=="Register")return new ProxyChange("register",at,AuditDetailText.Name(o.Name??"管理者"));
+    if(o.Kind=="Answers")return new ProxyChange("answers",at,AuditDetailText.Name(o.Name??"管理者"));
+    if(o.Id.StartsWith("slf:",StringComparison.Ordinal))return new ProxyChange("selfRelease",at,null);
+    return new ProxyChange(o.Kind=="RemoveSpectator"?"removeSpectator":"release",at,null);})
    .Distinct().Take(ProxyChangeMax).ToArray();
  }
  // 概要／名簿／画像のどの入口でも、失効・現権限・実効フェーズを同一snapshot内で再確認する。
