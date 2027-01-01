@@ -812,7 +812,10 @@ window.SemEventView=(()=>{
  // 取得し直した最新（nb）へ、旧下書き（ow。旧base＝ob）の変更だけを重ねる（編集した設定・既存行・新規・削除・並び順）。存在しない対象は落とす。登録者がいる定義は最新ではOFFにしない。
  function ttRebase(ob,ow,nb){const w=ttFromBase(nb),o=ttFromBase(ob),sig=r=>JSON.stringify([r.title,r.artist,r.seconds,r.prep,r.icon,[...r.parts].sort()]);
   for(const k of Object.keys(ow.settings))if(ow.settings[k]!==o.settings[k])w.settings[k]=ow.settings[k];
-  for(const r of ow.rows){if(!r.id)continue;const before=o.rows.find(x=>x.id===r.id),target=w.rows.find(x=>x.id===r.id);if(target&&before&&sig(before)!==sig(r)&&target.kind===r.kind)Object.assign(target,{title:r.title,artist:r.artist,seconds:r.seconds,prep:r.prep,icon:r.icon,parts:[...new Set([...r.parts,...target.locked])]});}
+  for(const r of ow.rows){if(!r.id)continue;const before=o.rows.find(x=>x.id===r.id),target=w.rows.find(x=>x.id===r.id);
+   if(!target&&before&&sig(before)!==sig(r))(w.lostEdits||(w.lostEdits=[])).push(r.title||before.title); // ほかの人が削除した行への自分の編集は、削除を優先して反映しない（行の名前を知らせる）
+   if(target&&before&&sig(before)!==sig(r)&&target.kind===r.kind){for(const k of ['title','artist','seconds','prep','icon'])if(before[k]!==r[k])target[k]=r[k]; // 自分が変えた項目だけ重ねる（ほかの人が直した別の項目を、自分の下書きの古い値で上書きしない）
+   if(JSON.stringify([...before.parts].sort())!==JSON.stringify([...r.parts].sort()))target.parts=[...new Set([...r.parts,...target.locked])];}}
   // 削除の下書き：登録者がいる曲は、最新でも登録枠の集合が理由つきの下書きと同じときだけ重ねる（変わっていれば削除を外し、登録者を確認し直してもらう）。
   for(const id of ow.deleted){const i=w.rows.findIndex(x=>x.id===id);if(i<0)continue;const reg=w.rows[i].baseParts.filter(p=>p.registered).map(p=>p.id).sort(),rel=ow.releases?.get(id);
    if(rel?JSON.stringify(rel.slots.map(x=>x[0]).sort())!==JSON.stringify(reg):reg.length>0){w.dropped=(w.dropped||0)+1;continue;}
@@ -828,7 +831,7 @@ window.SemEventView=(()=>{
    if(r.status===401){ttOptions?.unauthorized?.();return;}
    if(!r.ok){if(!keep){s.status='error';s.error=r.status===403||r.status===404?'タイムテーブルの編集内容を表示できません。イベントがないか、管理権限がなくなった可能性があります。':'タイムテーブルの編集内容を読み込めませんでした。';ttPaint();}else if(!quiet){overviewNote={text:'最新のタイムテーブルを取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}return;}
    const text=await r.text();if(text.length>4194304)throw Error('timetable');const v=JSON.parse(text);if(!live())return;if(!ttValid(v))throw Error('timetable');
-   if(keep&&s.work){s.work=ttRebase(s.base,s.work,v);s.base=v;s.conflict=false;s.startOv=null;const dropped=s.work.dropped||0;delete s.work.dropped;if(!quiet)overviewNote={text:'最新のタイムテーブルを取得し、下書きを重ねました。'+(dropped?'登録の状況が変わった曲の削除は下書きから外しました（理由を付けてやり直してください）。':'')+'内容を確認してから保存してください。',error:false};}else{s.base=v;s.work=ttFromBase(v);s.startOv=null;}
+   if(keep&&s.work){s.work=ttRebase(s.base,s.work,v);s.base=v;s.conflict=false;s.startOv=null;const dropped=s.work.dropped||0,lost=s.work.lostEdits||[];delete s.work.dropped;delete s.work.lostEdits;if(!quiet)overviewNote={text:'最新のタイムテーブルを取得し、下書きを重ねました。'+(dropped?'登録の状況が変わった曲の削除は下書きから外しました（理由を付けてやり直してください）。':'')+(lost.length?'ほかの人が削除した行への編集は反映していません：'+lost.slice(0,5).map(x=>'「'+x+'」').join('')+(lost.length>5?'ほか'+(lost.length-5)+'行':'')+'。必要なら行を追加し直してください。':'')+'内容を確認してから保存してください。',error:!!lost.length};}else{s.base=v;s.work=ttFromBase(v);s.startOv=null;}
    s.status='ready';ttPaint();
   }catch{if(!live())return;if(!keep){s.status='error';s.error='タイムテーブルの編集内容を読み込めませんでした。';ttPaint();}else if(!quiet){overviewNote={text:'最新のタイムテーブルを取得できませんでした。下書きは保持しています。',error:true};overviewPaint();}}}
  function ttInner(){const s=tt,esc=ttOptions.esc,lock=overviewSave.busy?' disabled':'',w=s.work,set=w.settings,show=ttShown(),clock=ttClock(set.clockFormat),defs=s.base.definitions,st=ttStart(),at=ms=>ttOptions.dateText(new Date(ms).toISOString());
