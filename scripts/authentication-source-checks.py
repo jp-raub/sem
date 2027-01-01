@@ -2910,3 +2910,80 @@ for _p in (root/'src').rglob('*.cs'):
     for _m in re.finditer(r'INSERT\s+INTO\s+(?:main\.)?"?Audits"?\s*\([^)]*\)\s*VALUES\s*\(([^)]*)\)',_p.read_text(encoding='utf-8')):
         assert not re.search(r"'[A-Z][A-Za-z]+'",_m.group(1)),(_p.name,'Auditsへ生SQLで書く操作の名前を直書きしない（定数AuditActionをパラメーターで渡す）')
 print('操作履歴の名前付け: Auditsへ生SQLで書く操作の名前は定数で渡し、名前の対応表の検査から漏れない。')
+
+# ---- 入れ子の<form>と、保存されない追加（V32・V34で自動検査をすり抜けた2種類の不具合の再発防止）----
+# (1) ダイアログの本文（#dialog-body）は外側の <form id="modal-form"> の中にある。本文のHTMLへ<form>を書くと構文解析で捨てられ、
+#     送信ボタンが外側のフォームを送信して画面が閉じるだけになる（要確認通知の回答欄、770）。製品のJSに書く <form> は、
+#     ダイアログの外（ページ・タブ・自前の<dialog>）に置くものだけを、次の一覧に固定する。増やすときは、ダイアログ本文に入らないことを確かめてから足す。
+_forms=set()
+for _p in sorted((web/'ProductUI').glob('*.js')):
+    for _m in re.finditer(r"<form\b[^>]*?(?:id=\"([\w-]+)\"|method=\"(dialog)\")",_p.read_text(encoding='utf-8')):
+        _forms.add((_p.name,_m.group(1) or 'method=dialog'))
+    for _m in re.finditer(r"el\('form',\s*\{\s*id:\s*'([\w-]+)'",_p.read_text(encoding='utf-8')):
+        _forms.add((_p.name,_m.group(1)))
+    for _m in re.finditer(r"el\('form',\{id:'([\w-]+)'",_p.read_text(encoding='utf-8')):
+        _forms.add((_p.name,_m.group(1)))
+    for _m in re.finditer(r"createElement\('form'\)",_p.read_text(encoding='utf-8')):
+        _forms.add((_p.name,'createElement'))
+_known_forms={('admin-users-view.js','delivery-filter'),('appearance-view.js','method=dialog'),('authentication.js','login-form'),('event-view.js','method=dialog'),('event-view.js','audit-period'),('event-view.js','pm-search-form'),('registration-view.js','register-form'),('account-view.js','deletion-form'),('account-view.js','recovery-form'),('mail-settings-view.js','mail-form'),('mail-template-view.js','mt-form'),('mail-template-view.js','mt-common-form')}
+assert _forms<=_known_forms, sorted(_forms-_known_forms)
+_msg=(web/'ProductUI/authentication.js').read_text(encoding='utf-8')
+assert '<form id="message-answers"' not in _msg and '<div id="message-answers"' in _msg
+print('入れ子のform: 製品のJSの<form>は、ダイアログ本文の外に置くものだけ（要確認通知の回答欄は<div>）。')
+
+# (2) 「送信待ち・受信箱などを db へ追加するだけの補助」を呼んだら、同じ操作の中で SaveChangesAsync（または自前で保存する InboxNotifications／
+#     NoticeDeliveryPlanner）が最後に来ること。最後の追加のあとに保存が無いと、メールの送信待ちが捨てられる（観覧・取り消し申請の受付メール、771）。
+_add_helpers=re.compile(r'RegistrationMailItems\.AddAsync\(|BusinessMailOutbox\.AddAsync\(|EventChangeNotices\.RecordAsync\(|ApprovalRecordWriter\.Add\(|CheckinItemService\.CopyPresetAsync\(|NoticeQuestionService\.SnapshotAsync\(|RegistrationNotices\.AddSimpleAsync\(|\bdb\.\w+\.(?:Add|AddRange)\(')
+_save=re.compile(r'SaveChanges|InboxNotifications\.AddAsync\(|NoticeDeliveryPlanner\.AdmitAsync\(')
+_method=re.compile(r'^\s{4,8}(?:public|internal|private|protected)\s[^;={]*?\b(\w+)\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?:where[^{]*)?\n?\s*\{',re.M)
+# 追加だけで保存しない補助そのもの（呼び出し側が保存する）
+_helpers_own={'CopyPresetAsync','SnapshotAsync','Add','RecordAsync','AddAsync','AddSimpleAsync'}
+for _p in sorted((root/'src').rglob('*.cs')):
+    if {'Migrations','bin','obj'}&set(_p.parts): continue
+    _t=_p.read_text(encoding='utf-8')
+    for _m in _method.finditer(_t):
+        _i=_m.end();_d=1;_j=_i
+        while _d and _j<len(_t):
+            _c=_t[_j];_d+=(_c=='{')-(_c=='}');_j+=1
+        _b=_t[_i:_j]
+        _a=[x.start() for x in _add_helpers.finditer(_b)];_s=[x.start() for x in _save.finditer(_b)]
+        if _a and (not _s or max(_a)>max(_s)):
+            assert _m.group(1) in _helpers_own,(_p.name,_m.group(1),'追加のあとに保存が無い（SaveChangesAsync を足す）')
+print('保存されない追加: 送信待ち・受信箱などの追加のあとに、必ず保存が来る（追加だけの補助は呼び出し側で保存）。')
+
+# (3) 文字だけを受け取る部品（event-view.js の rqEl／その別名 el、admin-users-view.js 冒頭側の el）へ、要素・配列・展開（...）・4つ目以降の引数を渡さない。
+#     3つ目は textContent へ入るので要素は「[object HTMLSpanElement]」になるか捨てられ、4つ目以降は黙って無視される（送信履歴の「回答を見る」ボタンが出ない不具合、773）。
+def _split_args(s,i):
+    args=[];d=0;cur=i;k=i;q=None
+    while k<len(s):
+        c=s[k]
+        if q:
+            if c=='\\': k+=2;continue
+            if c==q: q=None
+            elif q=='`' and c=='$' and s[k+1:k+2]=='{':
+                dd=1;k+=2
+                while dd and k<len(s):
+                    dd+=(s[k]=='{')-(s[k]=='}');k+=1
+                continue
+        else:
+            if c in '\'"`': q=c
+            elif c in '([{': d+=1
+            elif c in ')]}':
+                if d==0: args.append(s[cur:k]);return args
+                d-=1
+            elif c==',' and d==0: args.append(s[cur:k]);cur=k+1
+        k+=1
+    return args
+def _text_only_misuse(path,names,lo=0,hi=10**9):
+    s=(web/'ProductUI'/path).read_text(encoding='utf-8');bad=[]
+    for m in re.finditer(r'(?<![\w.$])(%s)\('%'|'.join(names),s):
+        line=s[:m.start()].count('\n')+1
+        if not lo<=line<=hi: continue
+        a=_split_args(s,m.end())
+        if len(a)>3 or (len(a)==3 and re.match(r'\s*(el|rqEl|document\.createElement)\(|\s*\[',a[2]) or (len(a)>=3 and a[2].strip().startswith('...'))): bad.append(line)
+    return bad
+assert not _text_only_misuse('event-view.js',['el','rqEl']),_text_only_misuse('event-view.js',['el','rqEl'])
+_au=(web/'ProductUI/admin-users-view.js').read_text(encoding='utf-8').split('\n')
+_end=next(i for i,l in enumerate(_au) if i>1338 and l.startswith(' const el=(tag,props={},...kids)'))+1
+assert not _text_only_misuse('admin-users-view.js',['el'],1338,_end),_text_only_misuse('admin-users-view.js',['el'],1338,_end)
+print('文字だけの部品: rqEl・文字専用のelへ要素・4つ目以降の引数を渡していない。')
