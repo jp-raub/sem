@@ -8,7 +8,8 @@ static class HostExitDiagnostics
             : task.IsCanceled ? "canceled"
             : "result=" + task.Result + " exitCode=" + Environment.ExitCode;
         var lines = err.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(x => x.StartsWith("SEM_SETUP_", StringComparison.Ordinal) && !x.StartsWith("SEM_SETUP_CODE", StringComparison.Ordinal) || x == "SEM_PRODUCT_STARTUP_REJECTED")
+            .Where(x => x.StartsWith("SEM_SETUP_", StringComparison.Ordinal) && !x.StartsWith("SEM_SETUP_CODE", StringComparison.Ordinal) || x == "SEM_PRODUCT_STARTUP_REJECTED"
+                || x.Contains("address already in use", StringComparison.OrdinalIgnoreCase) || x.Contains("Failed to bind", StringComparison.OrdinalIgnoreCase))
             .TakeLast(6);
         return state + "; " + string.Join(" | ", lines);
     }
