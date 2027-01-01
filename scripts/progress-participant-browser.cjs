@@ -227,7 +227,12 @@ async function body({ page, context, reference, base, check, database, errors, r
   throw new Error('進行の再取得が4回選び直しても来ません');
  };
  // 差し替えの投影を1つ表示する。固定した時計を20秒進めてからタブを選び直し、再取得を起こす（ずれ skew は端末とサーバーの時計差）。
+ // 直前の表示と予定時刻が同じだと、下の「予定時刻が出るまで待つ」が前の表示で満たされ、今回の応答が描かれる前の表示を読んでしまう（遅いCIで、進行中（次なし）の検査が前の「演奏中」を読んで落ちた）。
+ // 同じ時刻が続くときは予定時刻を1秒ずらして、待ちが今回の応答の描画だけで満たされるようにする（期待値は同じ o.current.target から作るので、ずらしても検査は変わらない）。
+ let lastTarget = null;
  const show = async (o, skew = 0) => {
+  if (o.current && o.current.target != null && o.current.target === lastTarget) o.current = { ...o.current, target: o.current.target + 1000 };
+  lastTarget = o.current && o.current.target != null ? o.current.target : null;
   await reselectRetry(() => { fixed += 20000; mode = { status: 200, body: fake(fixed, skew, o) }; });
   await page.waitForFunction(() => { const n = document.querySelector('.participant-progress'); return !!n && !document.querySelector('#retry-progress'); });
   // タブを選ぶと、まず前回の応答の表示が描かれ、そのあとに今回の応答の表示へ置き換わる。前者を読まないよう、今回の応答の予定時刻（time の datetime）が出るまで待つ（遅いCIで古い表示を読み、健康表示などが外れた）。
