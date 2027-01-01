@@ -55,7 +55,7 @@ public static class EventPhaseEditEndpoints
     static object Dto(EventPhaseState s, bool canUnpublish) => new
     {
         phases = s.Phases.Select(p => new { id = p.Id, kind = p.Kind, name = p.Name, maxPicks = p.MaxPicks, activateAt = p.ActivateAt, deactivateAt = p.DeactivateAt, sortOrder = p.SortOrder }),
-        mode = s.Mode, activeId = s.ActiveId, effectiveId = s.EffectiveId, phaseVersion = s.PhaseVersion, canUnpublish
+        mode = s.Mode, activeId = s.ActiveId, effectiveId = s.EffectiveId, phaseVersion = s.PhaseVersion, canUnpublish, viewAfterRecruitment = s.ViewAfterRecruitment
     };
 
     static async Task Editor(HttpContext c, string id, EventPhaseEditService service)

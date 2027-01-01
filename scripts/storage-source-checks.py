@@ -24,11 +24,11 @@ for entry in v['unchangedFiles']:
     assert entry['path'] == entry['source']
     assert hashlib.sha256((storage / entry['path']).read_bytes()).hexdigest() == entry['sha256'], entry['path']
     expected.add(entry['path'])
-assert len(v["unchangedFiles"]) == 177
+assert len(v["unchangedFiles"]) == 179
 actual = {str(p.relative_to(storage)) for p in storage.rglob('*') if p.is_file() and not {'bin', 'obj'}.intersection(p.relative_to(storage).parts)}
 assert expected == actual, (expected - actual, actual - expected)
 ids = sorted(re.findall(r'\[Migration\("([^"]+)"\)\]', '\n'.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*.cs'))))
-assert ids == v['migrationIds'] and len(ids) == 86
+assert ids == v['migrationIds'] and len(ids) == 87
 # 並びの位置ではなく名前で引く（複数のPRが同時にmigrationを足しても、検査の添字がずれて衝突しない）。
 def mid(name):
     found = [i for i in ids if i.endswith('_' + name)]
@@ -482,4 +482,13 @@ mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddCo
 up = mig.split('protected override void Down')[0]
 assert up.count('CreateTable(') == 1 and 'name: "PartExceptionRequests"' in up and up.count('DropCheckConstraint(') == up.count('AddCheckConstraint(') == 1 and "'SelfRelease','PartException')" in up and up.count('ReferentialAction.Restrict') == 2
 assert not any(x in up for x in ['DropTable(', 'AlterColumn', 'AddColumn', 'UpdateData', 'InsertData', 'Sql(', 'Cascade', 'AspNetUserPasskeys'])
-print('保存基盤: 110モデル・86有効migration・保存ファイル177件を保持。migration分類台帳86件（既存86件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')
+# 募集終了後の表示（QTT12=B）：表 SessionEvents へ列 ViewAfterRecruitment（INTEGER NOT NULL・既定0）を足すだけ
+change = [c for c in v['postBaselineChanges'] if c['migration'].endswith('_AddEventViewAfterRecruitment')]
+assert len(change) == 1 and change[0]['appliedMigrationsUnchanged'] is True and change[0]['migration'] == mid('AddEventViewAfterRecruitment') and change[0]['changedModelFiles'] == ['Models/Core/CoreModels.cs']
+mig = ''.join(p.read_text() for p in (storage / 'Data/Migrations').glob('*_AddEventViewAfterRecruitment.cs'))
+up = mig.split('protected override void Down')[0]
+assert up.count('AddColumn<bool>(') == 1 and 'name: "ViewAfterRecruitment"' in up and 'table: "SessionEvents"' in up and 'defaultValue: false' in up and 'nullable: false' in up
+assert not any(x in up for x in ['CreateTable(', 'DropTable(', 'AlterColumn', 'UpdateData', 'InsertData', 'Sql(', 'AspNetUserPasskeys', 'DropColumn'])
+_ledger_new = [e for e in json.loads((root / 'src/Sem.Hosting/migration-classes.json').read_text())['migrations'] if e['id'].endswith('_AddEventViewAfterRecruitment')]
+assert len(_ledger_new) == 1 and _ledger_new[0]['class'] == 'manual' and _ledger_new[0]['rebuildTables'] == [] and _ledger_new[0]['kinds'] == ['add-defaulted-column']
+print('保存基盤: 110モデル・87有効migration・保存ファイル179件を保持。migration分類台帳87件（既存87件manual・以後の auto は検査が許す場合だけ・auto候補6件）一致。実接続は明示配置・起動保全の先だけ。')

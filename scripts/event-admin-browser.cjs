@@ -452,7 +452,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  console.log('フェーズ管理UI: 担当管理者・全体管理者のフェーズ設定（実製品ホスト・合成DB）');
  const PH = 'SENTフェーズ', PHEVT = 'managed';
  const phRows = id => rows('SELECT Id, Kind, Name, MaxPicks, ActivateAt, DeactivateAt, IsActive, SortOrder, DeletedAt FROM Phases WHERE EventId = ? ORDER BY SortOrder, Id', id);
- const phEvt = id => get('SELECT RowVersion, ManualPhaseOverride, PhaseKind, Title, ScheduledDate FROM SessionEvents WHERE Id = ?', id);
+ const phEvt = id => get('SELECT RowVersion, ManualPhaseOverride, PhaseKind, Title, ScheduledDate, ViewAfterRecruitment FROM SessionEvents WHERE Id = ?', id);
  const phActive = id => rows('SELECT Id, Kind, Name FROM Phases WHERE EventId = ? AND IsActive = 1 AND DeletedAt IS NULL', id);
  const phAuditActions = () => rows("SELECT Action, EntityId FROM Audits WHERE Action LIKE 'Phase%' ORDER BY rowid");
  const phGuard = id => JSON.stringify([phRows(id), phEvt(id), count('Audits')]);
@@ -708,6 +708,15 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check(phEvt(createdId).ManualPhaseOverride === 1 && (await phChecked()).join(',') === '非表示を有効にする', '（前提）開始日時を過去にしても手動の選択は変わらない');
  await page.locator('#evaluate-phases').click(); await page.locator('#commit-edit').click(); await phSaved('閲覧');
  check(phEvt(createdId).ManualPhaseOverride === 0 && phEvt(createdId).PhaseKind === 'View' && phActive(createdId)[0].Kind === 'View' && phEvt(createdId).RowVersion === phC0.RowVersion, '開始後は自動判定の結果が閲覧');
+ // 募集の期間が終わったあとの表示（QTT12=B）：既定は「維持」。「閲覧のみ」を選んで保存でき、送るのは変えたときだけ。
+ check(await page.locator('#after-recruitment input[value=keep]').isChecked() && !(await page.locator('#after-recruitment input[value=view]').isChecked()) && phEvt(createdId).ViewAfterRecruitment === 0 && await page.locator('#commit-edit').isDisabled(), '募集終了後の表示：既定は「直前のフェーズを維持」で、変更前は保存できない');
+ await page.locator('#after-recruitment input[value=view]').check();
+ check(await page.locator('#commit-edit').isEnabled(), '「閲覧のみに切り替える」を選ぶと保存できる');
+ const phPost = () => page.waitForResponse(r => r.request().method() === 'POST' && /\/phases$/.test(new URL(r.url()).pathname));
+ const vB0 = phBodies.length; const vP = phPost(); await page.locator('#commit-edit').click(); await vP; await page.waitForTimeout(300);
+ check(phEvt(createdId).ViewAfterRecruitment === 1 && phEvt(createdId).RowVersion === phC0.RowVersion && phBodies.length === vB0 + 1 && JSON.parse(phBodies[vB0]).viewAfterRecruitment === true && await page.locator('#after-recruitment input[value=view]').isChecked(), '「閲覧のみ」が保存され、概要の版は不変・送るのは変えたときだけ');
+ await page.locator('#after-recruitment input[value=keep]').check(); const kP = phPost(); await page.locator('#commit-edit').click(); await kP; await page.waitForTimeout(300);
+ check(phEvt(createdId).ViewAfterRecruitment === 0 && JSON.parse(phBodies[phBodies.length - 1]).viewAfterRecruitment === false, '「維持」へ戻せる');
 
  // 19) 固定mockとフェーズ区画・作成モーダルの骨格・採用スタイルが一致（4幅のうち2幅）
  await phEnter(createdId); await phNew({ Name: '比較用', MaxPicks: '1' }); // 配色の無いイベント（イベント層の配色は固定mockの既定と異なるため）
@@ -718,7 +727,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
   const sec = [...document.querySelectorAll('.event-layout > div > section, .manage-panel > section')].find(s => s.querySelector('h2')?.textContent === 'フェーズ設定');
   const pick = el => { if (!el) return null; const c = getComputedStyle(el); return [c.fontFamily, c.fontSize, c.fontWeight, c.padding, c.borderRadius, c.backgroundColor, c.color, c.display, c.borderTopWidth]; };
   const q = s => sec.querySelector(s), box = el => Math.round(el.getBoundingClientRect().width);
-  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section')).map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === sec.parentElement.querySelector(':scope > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-checkin-items):not(#event-notification-rules)'),
+  return { shape: [...sec.children].filter(e => !e.classList.contains('begin-section') && e.id !== 'after-recruitment').map(c => c.tagName + '.' + c.className).join('|'), heads: [...sec.querySelectorAll('thead th')].map(t => t.textContent).join(','), first: sec === sec.parentElement.querySelector(':scope > section:not(#manage-edit-frame):not(#manage-proxy-frame):not(#event-checkin-items):not(#event-notification-rules)'),
    style: [sec, q('h2'), q('.toolbar'), q('#new-phase'), q('p.tiny'), q('.actions'), q('#evaluate-phases'), q('.table-wrap'), q('table'), q('thead th'), q('tbody tr td:nth-child(2)'), q('.preset-name-edit'), q('tbody .muted.tiny')].map(pick), widths: [sec, q('.table-wrap'), q('#new-phase')].map(box) };
  });
  const phModal = p => p.evaluate(() => {
@@ -749,7 +758,7 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check([404, 405].includes((await context.request.get(demoBase + '/api/ui/events/managed/phases/editor')).status()) && [404, 405].includes((await context.request.post(demoBase + '/api/ui/events/managed/phases', { data: {} })).status()), 'demoにフェーズの編集用取得・保存APIは存在しない');
  const phHtml = await page.content();
  const phKeys = ['operationId', 'expectedVersion', 'mode', 'activePhaseId', 'activePhaseKey', 'custom', 'deleted'];
- check(phBodies.length > 0 && phBodies.every(b => [JSON.stringify(phKeys), JSON.stringify([...phKeys, 'unpublish'])].includes(JSON.stringify(Object.keys(JSON.parse(b)))) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
+ check(phBodies.length > 0 && phBodies.every(b => [JSON.stringify(phKeys), JSON.stringify([...phKeys, 'unpublish']), JSON.stringify([...phKeys, 'viewAfterRecruitment']), JSON.stringify([...phKeys, 'viewAfterRecruitment', 'unpublish'])].includes(JSON.stringify(Object.keys(JSON.parse(b)))) && UUID.test(JSON.parse(b).operationId)) && !phBodies.some(b => /eventId|userId|actorId/i.test(b)), '送信本文は固定の項目だけ（operationIdはUUID・イベントIDや利用者IDを含まない）');
  const phOps = phBodies.map(b => JSON.parse(b).operationId);
  check(!phOps.some(id => phHtml.includes(id) || urls.some(u => u.includes(id))) && !urls.some(u => u.includes(encodeURIComponent(PH)) || u.includes('SENT') || /ローカル/.test(decodeURIComponent(u))) && !logs.some(l => l.includes('SENT') || l.includes('ローカル') || phOps.some(id => l.includes(id))), 'URL・console・DOMへ入力値・operationIdを出さない');
  check(await page.evaluate(() => Object.keys(localStorage).every(k => k === 'sem.passkey-hint') && Object.keys(sessionStorage).every(k => k === 'sem-event-tabs-v1')), 'フェーズの下書きをWeb Storageへ保存しない');

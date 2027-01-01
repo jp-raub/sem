@@ -42,7 +42,7 @@
         "MailTemplateSettings"
       ],
       "output": "Models/Core/CoreModels.cs",
-      "outputSha256": "05c534727e0e2483a558ece2005cb916755056bfe19c4ca6af87d504d5bc9c00"
+      "outputSha256": "c505ee9cc39f5bba151921a07f675eaad51b6a1d304fae6484acb73125c1d87b"
     },
     {
       "source": "Core/DailyDigestService.cs",
@@ -869,7 +869,7 @@
     {
       "path": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
       "source": "Data/Migrations/ApplicationDbContextModelSnapshot.cs",
-      "sha256": "68d83100cc10ab18d075bc2b185c347e7a69a9c661f940cf86309f15c694289c"
+      "sha256": "ef96ee8963a0d8667e0e5a1a895bac42101b9cf372848c1afe2d64c5d9bae8a7"
     },
     {
       "path": "Data/SqliteStorageInitializer.cs",
@@ -1245,6 +1245,16 @@
       "path": "Data/Migrations/20261231193406_AddCombinedPartRequests.Designer.cs",
       "source": "Data/Migrations/20261231193406_AddCombinedPartRequests.Designer.cs",
       "sha256": "772c7907ea55a6ced6fca58724d7fef2babc3420915a9cd281b20b0b55ef40a2"
+    },
+    {
+      "path": "Data/Migrations/20261231235900_AddEventViewAfterRecruitment.cs",
+      "source": "Data/Migrations/20261231235900_AddEventViewAfterRecruitment.cs",
+      "sha256": "9a1053f7759d0b17ff05ad753ba3a2ad1df457277c81574563e32c181145e9b5"
+    },
+    {
+      "path": "Data/Migrations/20261231235900_AddEventViewAfterRecruitment.Designer.cs",
+      "source": "Data/Migrations/20261231235900_AddEventViewAfterRecruitment.Designer.cs",
+      "sha256": "96911d34bb62b63af1da4fb87371306e4bd6709f18f9435a715bee0f74816ada"
     }
   ],
   "migrationIds": [
@@ -1333,7 +1343,8 @@
     "20261231063548_AddRegistrationMailItems",
     "20261231192201_AddCheckinShortCode",
     "20261231192407_RelaxEventQuestionPublicText",
-    "20261231193406_AddCombinedPartRequests"
+    "20261231193406_AddCombinedPartRequests",
+    "20261231235900_AddEventViewAfterRecruitment"
   ],
   "postBaselineChanges": [
     {
@@ -1885,6 +1896,17 @@
       "changedModelFiles": [
         "Models/Runtime/Models.cs",
         "Data/ApplicationDbContext.cs"
+      ],
+      "appliedMigrationsUnchanged": true
+    },
+    {
+      "migration": "20261231235900_AddEventViewAfterRecruitment",
+      "reason": "募集の期間が終わったあと、開催日時までの間に「直前のフェーズを維持」するか「閲覧のみへ切り替える」かを、イベント管理者以上が選べるようにするため（QTT12=B）。表 SessionEvents に列 ViewAfterRecruitment を足す。",
+      "added": [
+        "列 SessionEvents.ViewAfterRecruitment（INTEGER NOT NULL、既定0＝直前のフェーズを維持。既存のイベントも0）"
+      ],
+      "changedModelFiles": [
+        "Models/Core/CoreModels.cs"
       ],
       "appliedMigrationsUnchanged": true
     }
