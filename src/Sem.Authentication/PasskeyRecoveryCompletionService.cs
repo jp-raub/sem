@@ -24,7 +24,7 @@ public sealed record RecoveryConfirmation(RecoveryClaims Claims, DateTimeOffset 
 /// 緊急復旧は<b>本人が確認した時点</b>で初めて、旧キー全削除・停止・各種失効を<b>同じトランザクション</b>で行う（運用者が実行しただけではアカウントに何も起きない）。
 /// 完了は<b>1つのBEGIN IMMEDIATEトランザクション</b>で、challenge・グラントの一回限りの消費／再有効化／新しいキーの保存／操作の完了／監査を行い、
 /// 1つでも条件（行数）に合わなければ全体を巻き戻す。完了してもログインCookieは発行しない（利用者は新しいキーで通常どおりログインする）。
-/// 監査は<c>PasskeyRecoveryAudits</c>だけに書く（汎用の<c>Audits</c>は使わない）。
+/// 監査は<c>PasskeyRecoveryAudits</c>に書く。完了は操作の履歴（<c>Audits</c>）へも1行書く（開始・取消は <c>PasskeyRecoveryService</c>）。
 /// </summary>
 public sealed class PasskeyRecoveryCompletionService(
     ApplicationDbContext db,
@@ -253,6 +253,11 @@ public sealed class PasskeyRecoveryCompletionService(
                 if (rate is not null) { rate.ProofFailures = "[]"; rate.EmailFailures = "[]"; rate.RowVersion = checked(rate.RowVersion + 1); }
                 // ⑥ 監査（同じトランザクション。トークン・資格情報・stampは記録しない）。
                 db.PasskeyRecoveryAudits.Add(Audit(op, "RecoveryCompleted", now));
+                db.Audits.Add(new Audit
+                {
+                    ActorId = c.UserId, Action = PasskeyRecoveryService.CompletedAuditAction, EntityId = "recovery:" + op.Id, At = now,
+                    Detail = "パスキー復旧の完了（新しいパスキーを登録し、アカウントを再開）"
+                });
                 await db.SaveChangesAsync(ct);
                 address = snap.Email;
                 return (true, true);
