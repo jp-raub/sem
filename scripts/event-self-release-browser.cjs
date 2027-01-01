@@ -258,6 +258,27 @@ async function body({ page, context, base, check, database }) {
    && rows("SELECT Kind FROM RegistrationOperations WHERE EventId = ? AND Id LIKE 'slf:%' AND Kind = 'RemoveSpectator'", E).length === 1, '観覧の取り消し：本文は spectator=true。承認なしで観覧の申込みが消え、承認待ちは残らず、RemoveSpectator の操作記録が1件');
  asNormal();
 
+ // ---- 本人の画面の注意書き：何が起きたかがそのまま分かる文（代理の登録・回答は操作した管理者の名前、解除・承認された取り消しは名前なし） ----
+ {
+  const ph = get('SELECT Id FROM Phases WHERE EventId = ? AND Kind = ? LIMIT 1', E, 'Custom').Id, at = n => '2031-01-0' + n + 'T00:00:00.0000000+00:00';
+  const ins = sql.prepare('INSERT INTO RegistrationOperations (Id, EventId, ActorId, SubjectId, PhaseId, Kind, Reason, At, RequestHash, ResultJson) VALUES (?,?,?,?,?,?,?,?,?,?)');
+  ins.run('pn-register', E, OTHER, ME, ph, 'Register', '', at(1), 'h1', '{}'); ins.run('pn-answers', E, OTHER, ME, ph, 'Answers', '', at(2), 'h2', '{"changed":1}');
+  ins.run('pn-release', E, OTHER, ME, ph, 'Release', '', at(3), 'h3', '{}'); ins.run('pn-spec', E, OTHER, ME, ph, 'RemoveSpectator', '', at(4), 'h4', '{}');
+  asNormal(); await open(E, T1);
+  const t = await page.locator('#proxy-changes').innerText().catch(() => '');
+  const other = get('SELECT DisplayName FROM AspNetUsers WHERE Id = ?', OTHER).DisplayName;
+  check(t.includes('管理者（' + other + '）が、あなたの代わりに設問の回答を更新しました') && !t.includes('演奏パートを登録しました'), '本人の注意書きは最新3件まで（古い代理の登録は外れる）。代理の回答は操作した管理者の名前つき');
+  sql.prepare("DELETE FROM RegistrationOperations WHERE Id IN ('pn-register','pn-answers')").run(); await open(E, T1);
+  const t2 = await page.locator('#proxy-changes').innerText().catch(() => '');
+  check(t2.includes('管理者が、あなたの演奏パートの登録を解除しました') && t2.includes('管理者が、あなたの観覧のみの申込みを解除しました') && !t2.includes(other) && !t2.includes('変更しました'), '本人の注意書き：管理者の解除は名前を出さず、演奏パート・観覧のみを区別して書く');
+  sql.prepare("DELETE FROM RegistrationOperations WHERE Id IN ('pn-release','pn-spec')").run();
+  ins.run('pn-self', E, OTHER, ME, ph, 'Release', '', at(5), 'h5', '{}'); sql.prepare("UPDATE RegistrationOperations SET Id = 'slf:pn-self/0' WHERE Id = 'pn-self'").run();
+  ins.run('pn-ans2', E, OTHER, ME, ph, 'Answers', '', at(6), 'h6', '{"changed":1}'); await open(E, T1);
+  const t3 = await page.locator('#proxy-changes').innerText().catch(() => '');
+  check(t3.includes('あなたの取り消しの申請が承認され、登録を取り消しました') && t3.includes('管理者（' + other + '）が、あなたの代わりに設問の回答を更新しました'), '本人の注意書き：承認された取り消しは「申請が承認され、登録を取り消しました」。代理の回答は操作した管理者の名前つき');
+  sql.prepare("DELETE FROM RegistrationOperations WHERE Id IN ('slf:pn-self/0','pn-ans2')").run();
+ }
+
  // ================= 3b. 画面を開いた後に許可が外された：実サーバーの409 selfReleaseDisabled =================
  sql.prepare('INSERT INTO EventSpectators (EventId, UserId, RegisteredAt, RegisteredBy) VALUES (?,?,?,?)').run(E, ME, '2031-01-01T00:00:00.000Z', ME);
  await open(E, T1);
