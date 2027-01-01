@@ -244,28 +244,7 @@ static class FirstSetupMailChecks
     const string VerifiedBody = "{\"stage\":\"admin\"}";
     const string Verification = "{\"code\":\"verification\"}";
 
-    // 空きportを調べてから起動するため、並列実行の別プロセスが先に同じportを使うと、起動が拒否されて終わる（接続の競合）。
-
-    // 起動の拒否（SEM_PRODUCT_STARTUP_REJECTED）で、まだ初期化待ちに入る前に終わったときだけ、新しいportで最大3回までやり直す。配置の誤りなら毎回同じく失敗する。
-
     static async Task<Run> Start(Layout l, bool stageB = true, string smtp = "accept")
-
-    {
-
-        for (var attempt = 1; ; attempt++)
-
-        {
-
-            try { return await StartOnce(l, stageB, smtp); }
-
-            catch (Exception e) when (attempt < 3 && e.Message.Contains("初期化待ちホストが終了しました", StringComparison.Ordinal) && e.Message.Contains("SEM_PRODUCT_STARTUP_REJECTED", StringComparison.Ordinal)) { await Task.Delay(200); }
-
-        }
-
-    }
-
-
-    static async Task<Run> StartOnce(Layout l, bool stageB = true, string smtp = "accept")
     {
         var r = new Run { Port = FreePort(), Smtp = new FakeSmtpServer(smtp) };
         var startup = new FirstSetupStartup(l.Product, false, r.Clock) {
