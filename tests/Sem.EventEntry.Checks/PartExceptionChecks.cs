@@ -80,7 +80,7 @@ static class PartExceptionChecks
 
         // ---- 却下・取り下げ ----
         var id2 = Id(await Ask(b, S("s2", "dr"))); var before2 = await State(h);
-        Check((await Decide(g, id2, false)).Code == 200 && before2 == await State(h) && await Row(h, id2) == "Rejected||" + root.Id && await h.Db(d => d.Messages.CountAsync(x => x.UserId == ub.Id && x.Title == "兼務の例外の申請が却下されました")) == 1, "却下すると登録は変わらず、本人の受信箱へ1通");
+        Check((await Decide(g, id2, false)).Code == 200 && before2 == await State(h) && await Row(h, id2) == "Rejected||" + root.Id && await h.Db(d => d.Messages.CountAsync(x => x.UserId == ub.Id && x.Title.EndsWith("の兼務の例外の申請が却下されました") && x.Title.StartsWith("「"))) == 1, "却下すると登録は変わらず、本人の受信箱へ1通");
         var id3 = Id(await Ask(b, S("s2", "dr")));
         Check((await b.Post(Path(id3, "cancel"), new())).Code == 200 && await Row(h, id3) == "Cancelled||" && Code(await Decide(m, id3, true)) == "notPending" && before2 == await State(h), "却下のあとも申請し直せる・本人が取り下げられ、取り下げた申請は承認できない");
 

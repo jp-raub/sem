@@ -67,7 +67,7 @@ public static class EventWaitlistService
                 await db.SaveChangesAsync(ct);
                 db.ChangeTracker.Clear();
             }
-            await InboxNotifications.AddAsync(db, NoticeKind, eventId + "|" + w.Sequence, [w.UserId], "観覧のキャンセル待ちから繰り上がりました",
+            await InboxNotifications.AddAsync(db, NoticeKind, eventId + "|" + w.Sequence, [w.UserId], RegistrationNotices.QuotedTitle(e.Title) + "の観覧がキャンセル待ちから繰り上がりました",
                 $"イベント「{e.Title}」の観覧に空きが出たため、キャンセル待ちから観覧の参加が確定しました。内容はイベントの画面で確認してください。", at, ct);
             await NoticeDeliveryPlanner.AdmitAsync(db, RegistrationNotices.SettingKind, NoticeKind, eventId + "|" + w.Sequence, [w.UserId], at, null, ct); // Push（繰り上がりは本人の操作ではないので、端末の除外はなし）
             db.ChangeTracker.Clear();
