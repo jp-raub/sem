@@ -261,6 +261,21 @@ async function run({ page, context, reference, base, check, appearanceReady, dat
  check((await texts()).includes(SECRET + 'Y') && await item(SECRET + 'Y').locator('[data-question-delete]').isDisabled() && (await texts()).includes(SECRET + '重ね追加') && (await item(SECRET + 'Z').locator('small').textContent()).includes('停止中') && (await dirtyText()).includes('設問に未保存'), '最新を取得すると、回答が付いた設問は残り（削除ボタンは無効）、他の下書き（追加・停止）は重なる');
  await budget(); await page.locator('#commit-edit').click(); await savedWait('設問を保存しました');
  check(qrows(E2).some(r => r.Text === SECRET + 'Y') && qrows(E2).some(r => r.Text === SECRET + '重ね追加') && qrows(E2).find(r => r.Text === SECRET + 'Z').Disabled === 1, '重ねた下書きを保存し直すと成功（回答がある設問は残る）');
+ // 別画面が同じ設問の「必須」を変え、自分は設問文だけを変えた場合：重ねると両方残る。別画面が削除した設問への編集は反映せず、設問文を知らせる。
+ await editQ(SECRET + '重ね追加', { text: SECRET + '重ね追加改' });
+ sql.prepare("UPDATE EventQuestions SET Required = 1 WHERE EventId = ? AND Text = ?").run(E2, SECRET + '重ね追加');
+ await budget(); await page.locator('#commit-edit').click(); await waitStatus('他の操作で更新されています');
+ await page.locator('#question-reload').click(); await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
+ await item(SECRET + '重ね追加改').locator('[data-question-edit]').click(); await page.waitForSelector('#dialog-body [name=text]');
+ check(await page.locator('#dialog-body [name=required]').isChecked(), '別画面が変えた「必須」は残り、自分が変えた設問文だけが重なる');
+ await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+ await budget(); await page.locator('#commit-edit').click(); await savedWait('設問を保存しました');
+ check(qrows(E2).some(r => r.Text === SECRET + '重ね追加改' && r.Required === 1), '保存すると、設問文（自分）と必須（別画面）の両方が残る');
+ await editQ(SECRET + '重ね追加改', { text: SECRET + '重ね追加乙' });
+ sql.prepare("UPDATE EventQuestions SET DeletedAt = '2031-01-01T00:00:00.0000000+00:00' WHERE EventId = ? AND Text = ?").run(E2, SECRET + '重ね追加改');
+ await budget(); await page.locator('#commit-edit').click(); await waitStatus('他の操作で更新されています');
+ await page.locator('#question-reload').click(); await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
+ check((await statusText()).includes('反映していない編集があります：「' + SECRET + '重ね追加乙」') && !(await texts()).includes(SECRET + '重ね追加乙'), '別画面が削除した設問への編集は、反映せず設問文を知らせる');
  await page.locator('#cancel-edit').click();
 
  // ================= 5. サーバーの検証400（クライアントを迂回した要求）：項目別の固定文言・DB不変・下書きを保つ =================

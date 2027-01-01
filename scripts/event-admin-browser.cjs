@@ -595,6 +595,26 @@ module.exports = async function ({ page, context, reference, base, check, appear
  await page.locator('#commit-edit').click(); await phSaved('参加登録中');
  check(phRows(PHEVT).some(p => p.Name === 'SENT競合' && p.DeletedAt === null), '確認して保存し直すと成功');
 
+ // 10b) 同じフェーズを、別画面が最大登録数を変え・自分が名前だけ変えた場合：重ねると両方残る（自分が変えていない項目を古い値で上書きしない）。別画面が削除したフェーズへの編集は反映せず、名前を知らせる
+ await phEnter(PHEVT);
+ await phOpenEdit('SENT競合'); await ovFill({ Name: 'SENT競合甲' }); await phApply();
+ sql.prepare("UPDATE Phases SET MaxPicks = 9 WHERE EventId = ? AND Name = 'SENT競合'").run(PHEVT);
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('フェーズが他の操作で更新されています'));
+ await page.locator('#phase-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('最新のフェーズ設定を取得し、下書きを重ねました'));
+ check((await page.locator('#phase-settings tbody tr', { hasText: 'SENT競合甲' }).locator('td:nth-child(3)').textContent()) === '9', '別画面が変えた最大登録数は残り、自分が変えた名前だけが重なる');
+ await page.locator('#commit-edit').click(); await phDone('フェーズを保存しました');
+ check(phRows(PHEVT).some(p => p.Name === 'SENT競合甲' && p.MaxPicks === 9 && p.DeletedAt === null), '保存すると、名前（自分）と最大登録数（別画面）の両方が残る');
+ await phOpenEdit('SENT競合甲'); await ovFill({ Name: 'SENT競合乙' }); await phApply();
+ sql.prepare("UPDATE Phases SET DeletedAt = '2031-01-01T00:00:00.0000000+00:00' WHERE EventId = ? AND Name = 'SENT競合甲'").run(PHEVT);
+ await page.locator('#commit-edit').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('フェーズが他の操作で更新されています'));
+ await page.locator('#phase-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('最新のフェーズ設定を取得し、下書きを重ねました'));
+ check((await page.locator('#edit-status').textContent()).includes('ほかの人が削除した対象への編集は反映していません：「SENT競合乙」') && !(await phNames()).includes('SENT競合乙'), '別画面が削除したフェーズへの編集は、反映せず名前を知らせる');
+ await phEnter(PHEVT);
+
  // 11) 概要だけ成功・フェーズが失敗した場合は明示する。結果不明は同じoperationId・同じ内容で再送して確認する
  const phO0 = ovPosts(), phB0 = phBodies.length, phEv0 = phEvt(PHEVT);
  await ovOpen(); await ovFill({ Title: 'フェーズ併用A' }); await ovApply();
@@ -1241,6 +1261,18 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await uiNames()).some(n => n.startsWith('PSET他画面')) && (await uiNames()).includes('PSET競合:声パート') && await page.locator('#preset-reload').count() === 0, '最新を読み込むと他画面の追加が見え、下書きは重なって残る');
  await page.locator('#commit-edit').click(); await prSaved();
  check(dbNames().some(n => n.startsWith('PSET競合')) && dbNames().some(n => n.startsWith('PSET他画面')), '確認して保存し直すと成功');
+ // 5b) 同じ項目を、別画面が名前を変え・自分が分類だけ変えた場合：重ねると両方残る（自分が変えていない名前を古い値で上書きしない）
+ await prEnter(); await prRename('PSET競合', 'PSET競合', 'Play');
+ const prOther = prActiveRows().map(r => ({ id: r.id, name: r.name === 'PSET競合' ? 'PSET他者' : r.name, category: r.category }));
+ check((await prApi({ operationId: crypto.randomUUID(), version: prVersion(), presets: prOther })).status() === 200, '（前提）別画面の保存で、同じ項目の名前が変わる');
+ await page.locator('#commit-edit').click(); await page.waitForSelector('#preset-reload');
+ await page.locator('#preset-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
+ check((await uiNames()).includes('PSET他者:楽器パート'), '最新を読み込むと、別画面が変えた名前は残り、自分が変えた分類だけが重なる');
+ await page.locator('#commit-edit').click(); await prSaved();
+ check(dbNames().includes('PSET他者:楽器パート'), '保存すると、名前（別画面）と分類（自分）の両方が残る');
+ check((await prApi({ operationId: crypto.randomUUID(), version: prVersion(), presets: prActiveRows().map(r => ({ id: r.id, name: r.name === 'PSET他者' ? 'PSET競合' : r.name, category: r.name === 'PSET他者' ? 'Sing' : r.category })) })).status() === 200, '（後始末）名前と分類を元に戻す');
+ await prGo();
 
  // 6) 状態別：400（項目別）・403・409(operationId)・429。下書きを保ち、DBは不変
  await prEnter(); await prRename('PSET競合', 'PSET状態');
@@ -1482,6 +1514,17 @@ module.exports = async function ({ page, context, reference, base, check, appear
  check((await uiPq()).includes('PQ他画面:Text:1') && (await uiPq()).includes('PQ競合改名:Text:0') && await page.locator('#profile-question-reload').count() === 0, '最新を読み込むと他画面の追加が見え、下書きは重なって残る');
  await page.locator('#commit-edit').click(); await pqSaved();
  check(dbPq().some(n => n.startsWith('PQ競合改名')) && dbPq().some(n => n.startsWith('PQ他画面')), '確認して保存し直すと成功');
+ // 6b) 同じ設問を、別画面が設問文を変え・自分が使用停止にした場合：重ねると両方残る（自分が変えていない設問文を古い値で上書きしない）
+ const pqBefore6b = pqRowsDb().find(r => r.text === 'PQ競合改名').enabled;
+ await prEnter(); await pqRow('PQ競合改名').locator('[data-profile-question-toggle]').click();
+ check((await pqApi(await pqBodyOf(l => l.map(q => q.text === 'PQ競合改名' ? { ...q, text: 'PQ他者改名' } : q)))).status() === 200, '（前提）別画面の保存で、同じ設問の設問文が変わる');
+ await page.locator('#commit-edit').click(); await page.waitForSelector('#profile-question-reload');
+ await page.locator('#profile-question-reload').click();
+ await page.waitForFunction(() => document.querySelector('#edit-status').textContent.includes('下書きを重ねました'));
+ await page.locator('#commit-edit').click(); await pqSaved();
+ check(pqRowsDb().some(r => r.text === 'PQ他者改名' && r.enabled === 1 - pqBefore6b) && !dbPq().some(n => n.startsWith('PQ競合改名')), '保存すると、設問文（別画面）と使用状態の切り替え（自分）の両方が残る');
+ check((await pqApi(await pqBodyOf(l => l.map(q => q.text === 'PQ他者改名' ? { ...q, text: 'PQ競合改名', enabled: pqBefore6b === 1 } : q)))).status() === 200, '（後始末）設問文と使用状態を元に戻す');
+ await pqGo();
 
  // 7) 状態別：400（項目別）・403・409(operationId)・429。下書きを保ち、DBは不変
  await prEnter(); await pqRename(pqRow('PQ競合改名'), 'PQ状態');

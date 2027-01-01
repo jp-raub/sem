@@ -433,6 +433,13 @@ async function failures(c) {
  check(await page.locator('#theme-reload').count() === 0 && (await names()).includes('合成版競合乙改'), '最新を読み込む：触ったテーマは下書きのまま、競合の表示は消える');
  await commitBtn().click(); await done();
  check(one('SELECT Name, Accent FROM ThemeCatalogEntries WHERE Id = ?', 'ct-v').Name === '合成版競合乙改' && sent(posts.length - 1).upserts[0].expectedVersion === 2, '最新の版で保存し直すと、重ねた内容が保存される');
+ // ---- 同じテーマを、別画面が色を変え・自分が名前だけ変えた場合：重ねると両方残る（自分が変えていない色を古い値で上書きしない） ----
+ await ready(); await enter(); await editDraft('合成版競合乙改', '合成版競合丙', {});
+ run('UPDATE ThemeCatalogEntries SET Accent = ?, RowVersion = RowVersion + 1 WHERE Id = ?', '#0A0B0C', 'ct-v');
+ await commitBtn().click(); await waitStatus('テーマは他の画面・操作で更新されています');
+ await page.locator('#theme-reload').click(); await waitStatus('最新のテーマを読み込み');
+ await commitBtn().click(); await done();
+ check(one('SELECT Name, Accent FROM ThemeCatalogEntries WHERE Id = ?', 'ct-v').Name === '合成版競合丙' && one('SELECT Accent FROM ThemeCatalogEntries WHERE Id = ?', 'ct-v').Accent.toLowerCase() === '#0a0b0c', '同じテーマへの重ね：名前（自分）と色（別画面）の両方が残る');
  // ---- 実サーバーの409 siteVersion ----
  await ready(); await enter(); await siteColor().selectOption({ label: '合成注入甲' });
  run('INSERT INTO SiteThemePreferences (Id, ThemeId, Mode, RowVersion) VALUES (1, NULL, NULL, 1)'); const kS = posts.length;
