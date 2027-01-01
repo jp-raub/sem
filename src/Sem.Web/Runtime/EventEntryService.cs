@@ -791,6 +791,8 @@ public sealed partial class EventEntryService(ApplicationDbContext db, TimeProvi
         db.ChangeTracker.Clear();
         // 受信箱とPush（本人の操作なので、操作した端末へはPushを送らない）。同じトランザクション。
         await RegistrationNotices.AddSimpleAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e, waitlisted ? RegistrationNotices.SpectatorWaitingKind : RegistrationNotices.SpectatorConfirmedKind, key, key, me, now, s.SessionHash, ct);
+        await db.SaveChangesAsync(ct); // メールの送信待ち（RegistrationMailItems）は追加だけで保存しないため、ここで同じコミットへ入れる
+        db.ChangeTracker.Clear();
         return new(EventEntryStatus.Ok, AnswersSaved: input.Answers.Length, CommentPosted: input.Comment is not null, Waitlisted: waitlisted);
     }
 
