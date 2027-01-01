@@ -226,7 +226,7 @@ static class SelfReleaseChecks
         var aud = await h.Db(async d => await d.Audits.AsNoTracking().Where(x => x.Action == EventReleaseService.ReleasedAction).ToListAsync());
         Check(ops.Count == 1 && ops[0].Kind == "Release" && ops[0].ActorId == mgr.Id && ops[0].SubjectId == ua.Id && aud.Count == 1 && aud[0].ActorId == mgr.Id && aud[0].Detail!.Contains("本人の申請による取り消し（承認）") && aud[0].Detail!.Contains("合成の理由です"), "操作記録・監査は管理者の解除と同じ形（操作者＝承認者、対象者＝本人、理由つき）");
         var decMsg = await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id).ToListAsync());
-        Check(decMsg.Any(x => x.Title == "登録の取り消しが承認されました"), "申請者の受信箱へ承認を知らせる");
+        Check(decMsg.Any(x => x.Title.EndsWith("の登録の取り消しが承認されました") && x.Title.StartsWith("「")), "申請者の受信箱へ承認を知らせる");
         Check((await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqA}/decision", new Dictionary<string, object?> { ["approve"] = true })).Code == 409, "判断済みの再判断は409 notPending（二重に取り消さない）");
         var det = await a.Get($"/api/ui/events/{E}");
         Check(det.Json().GetProperty("selfState").GetString() == "performer", "他の枠が残る本人は演奏者のまま");
@@ -236,7 +236,7 @@ static class SelfReleaseChecks
         var rej = await mg.Post($"/api/ui/events/{E}/my-release-requests/{reqR}/decision", new Dictionary<string, object?> { ["approve"] = false });
         var rejRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqR));
         Check(rej.Code == 200 && rej.Json().GetProperty("status").GetString() == "Rejected" && rejRow.Status == "Rejected" && rejRow.Reason == "" && (await Own(h, S("s2", "dr"))).User == ua.Id && await h.Db(async d => await d.RegistrationOperations.CountAsync()) == 1, "却下すると登録は変わらず、操作記録も増えない");
-        Check((await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id && x.Title == "登録の取り消しが却下されました").CountAsync())) == 1, "申請者の受信箱へ却下を知らせる");
+        Check((await h.Db(async d => await d.Messages.AsNoTracking().Where(x => x.UserId == ua.Id && x.Title.EndsWith("の登録の取り消しが却下されました") && x.Title.StartsWith("「")).CountAsync())) == 1, "申請者の受信箱へ却下を知らせる");
         await Spec(h, E, ub);
         var reqS = (await Mine(b, E, [], true)).Json().GetProperty("requests").EnumerateArray().Single();
         var reqSRow = await h.Db(async d => await d.SelfReleaseRequests.AsNoTracking().SingleAsync(x => x.Id == reqS.GetProperty("id").GetString()));

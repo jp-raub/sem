@@ -123,7 +123,7 @@ public sealed partial class EventEntryService
             "イベント「" + AuditDetailText.Name(e!.Title, "イベント") + "」の" + what + "の兼務の例外", r.Reason, decisionReason);
         await db.SaveChangesAsync(ct);
         if (!approve)
-            await InboxNotifications.AddAsync(db, PartExceptionDecisionKind, r.Id, [r.UserId], "兼務の例外の申請が却下されました",
+            await InboxNotifications.AddAsync(db, PartExceptionDecisionKind, r.Id, [r.UserId], RegistrationNotices.QuotedTitle(e.Title) + "の兼務の例外の申請が却下されました",
                 $"イベント「{e.Title}」の{what}を追加で兼ねる申請は却下されました。いまの登録はそのままです。詳しくは運営へご相談ください。", at, ct);
         return new(EventEntryStatus.Ok, PartExceptions: [new(r.Id, r.SlotId, state, r.CreatedAt)]);
     }, ct);
