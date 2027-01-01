@@ -233,6 +233,22 @@ async function body({ page, context, reference, base, check, database, errors, r
  check(await commentBox.inputValue() === '' && await mode() === 'answers', 'コメントが投稿されたときだけ欄を空にする（投稿していない回答更新では空にしない）');
  check(JSON.stringify(parts(e3.E)) === posts1 && opRows(e3.E).length === 4 && opRows(e3.E).every(o => o.Kind === 'Answers'), 'DB：4回の更新を通じて登録パート・参加状態は不変（操作記録はすべて Answers）');
 
+ // 画面を開いたまま、別画面（管理者の代理）が自分の別の設問の回答を直した場合：自分が変えていない設問は最新の値になり、保存しても古い値で上書きしない（保存は全設問を送る）
+ {
+  const T8 = NAME + '８', e8 = await mkEntry(T8, { songs: ['A'], parts: ['Vo'], questions: [{ text: '質問甲', type: 'YesNo', required: true }, { text: '質問乙', type: 'Text', publicText: true }], phases: [{ name: '受付', maxPicks: 1 }] });
+  const [QK, QS] = [e8.Q['質問甲'], e8.Q['質問乙']];
+  await open(e8.E, T8); addSpectator(e8.E, ME); putAnswer(QS, ME, '最初の一言'); await reopen(e8.E, T8);
+  await field(QK).selectOption('YES');
+  putAnswer(QS, ME, '別画面で直した一言');
+  await page.evaluate(() => { document.activeElement?.blur?.(); window.dispatchEvent(new Event('focus')); });
+  await page.waitForFunction(id => document.querySelector('[data-answer="' + id + '"]')?.value === '別画面で直した一言', QS);
+  check(await field(QK).inputValue() === 'YES', '最新を読み直すと、自分が変えていない設問（別画面が直した質問乙）は最新の値になり、自分が変えた設問の入力は残る');
+  await budget(); await submit.click();
+  for (let n = 0; n < 100 && !answerRows(e8.E).some(r => r.QuestionId === QK && r.Value === 'YES'); n++) await sleep(50);
+  check(answerRows(e8.E).find(r => r.QuestionId === QS)?.Value === '別画面で直した一言' && answerRows(e8.E).find(r => r.QuestionId === QK)?.Value === 'YES', '保存しても、自分が変えていない設問を古い値で上書きしない（別画面の質問乙が残り、自分が変えた質問甲は保存される）');
+  await open(e3.E, T3); // 次の区画は、この検査の前と同じ事前ネットワーク（設問の回答検査の事象）から始める
+ }
+
  // ================= 〔3〕実サーバーの409 =================
  // 入力欄へフォーカスを置くと定期再取得が止まる（enHold）ので、画面を開いた後のDB変更を確実に「古い画面」から送れる。
  const g3 = () => guard(e3.E);

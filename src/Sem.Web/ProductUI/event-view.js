@@ -176,13 +176,15 @@ window.SemEventView=(()=>{
  // 定期再取得（WP18）：選択が外れた理由は en.lost に文として溜め、render の最後に enAnnounce が確認用のモーダルで1回だけ示す（外れた選択だけを解除し、他の選択・回答・コメントは残す）。
  function enLose(s,line){if(!s.busy&&!s.lost.includes(line))s.lost.push(line);}
  function enNames(s,ids){return ids.map(id=>s.labels.get(id)||'選択していた枠').join('、');}
- function enSync(v,userId,open,editing){const key=userId+'|'+v.id;if(!en||en.key!==key){document.querySelector('#entry-dialog')?.remove();}if(!en||en.key!==key)en={key,form:false,selected:new Set(),answers:{},comment:'',result:null,error:null,note:null,busy:false,op:null,sig:null,phaseId:null,editing:false,lost:[],labels:new Map(),full:null,touched:0,composing:false,flow:null};
+ function enSync(v,userId,open,editing){const key=userId+'|'+v.id;if(!en||en.key!==key){document.querySelector('#entry-dialog')?.remove();}if(!en||en.key!==key)en={key,form:false,selected:new Set(),answers:{},seen:{},comment:'',result:null,error:null,note:null,busy:false,op:null,sig:null,phaseId:null,editing:false,lost:[],labels:new Map(),full:null,touched:0,composing:false,flow:null};
   const s=en;s.editing=editing;s.open=open;s.form=enForm(v,editing);
   for(const id of s.selected){const l=enLabel(v,id);if(l)s.labels.set(id,l);}
   if(!open){if(s.selected.size&&!editing)enLose(s,'参加登録の受付が終了したため、選択をすべて解除しました：'+enNames(s,[...s.selected])+'。');s.selected.clear();}
   if(!s.form)return;
   const qs=v.entryQuestions,own=v.ownAnswers||{};
-  for(const q of qs)if(!(q.id in s.answers))s.answers[q.id]=typeof own[q.id]==='string'?own[q.id]:'';
+  for(const q of qs){const ov=typeof own[q.id]==='string'?own[q.id]:'';
+   if(!(q.id in s.answers)){s.answers[q.id]=ov;s.seen[q.id]=ov;}
+   else if(s.seen[q.id]!==ov){if(s.answers[q.id]===s.seen[q.id])s.answers[q.id]=ov;s.seen[q.id]=ov;}} // 別画面（管理者の代理など）で直された設問は、自分が変えていなければ最新の値にする（保存は全設問を送るため、古い値で上書きしない）
   for(const k of Object.keys(s.answers))if(!qs.some(q=>q.id===k))delete s.answers[k];
   if(s.phaseId!==null&&s.phaseId!==v.phaseId&&s.selected.size){enLose(s,'フェーズが切り替わったため、選択をすべて解除しました：'+enNames(s,[...s.selected])+'。');s.selected.clear();}
   s.phaseId=v.phaseId;
