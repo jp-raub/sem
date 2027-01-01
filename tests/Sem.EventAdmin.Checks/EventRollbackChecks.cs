@@ -348,6 +348,23 @@ static partial class EventRollbackChecks
         var body2 = JsonSerializer.Serialize(new Dictionary<string, object?> { ["operationId"] = Op(), ["snapshotId"] = new string('a', 32), ["previewFingerprint"] = new string('b', 64), ["reason"] = "理由", ["checks"] = Array.Empty<object>(), ["credential"] = "{}" });
         var r2 = await ca2.Send(HttpMethod.Post, RbRoute(E1), body2);
         Check(r2.Code == 503 && Code(r2) == "disabled" && (await cg2.Send(HttpMethod.Post, RbRoute(E1), body2)).Code == 404, "BackupSettings 未登録は503 disabled（非管理者は404）。実際：" + r2.Code + " " + r2.Body);
+
+        // QRQ18＝A：許可リスト（SEM_EVENT_ROLLBACK_EVENTS）。有効でも、リストにないイベントは不明イベントと同じ404。
+        var allow = new EventAdminOptions();
+        Check(!allow.EventRollbackAllowed("a") && !allow.EventRollbackExecuteEnabled && allow.EventRollbackOnlyEventIds.Count == 0, "既定は無効（許可リストも空）");
+        allow.EventRollbackExecuteEnabled = true;
+        Check(allow.EventRollbackAllowed("a") && allow.EventRollbackAllowed("b"), "有効で許可リストが空なら、全イベントで使える");
+        allow.EventRollbackOnlyEventIds.Add("a");
+        Check(allow.EventRollbackAllowed("a") && !allow.EventRollbackAllowed("b") && !allow.EventRollbackAllowed("A"), "許可リストがあれば、そのイベントだけ（大文字小文字も区別する）");
+        allow.EventRollbackExecuteEnabled = false;
+        Check(!allow.EventRollbackAllowed("a"), "無効なら許可リストにあっても使えない");
+        await using (var h3 = await Harness.StartAsync(o => { o.EventRollbackExecuteEnabled = true; o.EventRollbackOnlyEventIds.Add("some-other-event"); }, services: s => { s.AddSingleton(new RollbackFixedReauthState()); s.AddScoped<Sem.Authentication.IPasskeyReauthentication, RollbackFixedReauth>(); }))
+        {
+            var admin3 = await RoleChecks.Admin(h3, "rbn-admin3"); await SeedEvent(h3, E1);
+            var (ca3, _) = await h3.Login(admin3);
+            var r3 = await ca3.Send(HttpMethod.Post, RbRoute(E1), body2);
+            Check(r3.Code == 404, "許可リストにないイベントの実行は、不明イベントと同じ404。実際：" + r3.Code + " " + r3.Body);
+        }
     }
 
     static async Task RunMainAsync()

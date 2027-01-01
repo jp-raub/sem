@@ -134,6 +134,10 @@ public sealed class EventAdminOptions
     public TimeSpan EventRollbackReauthFailureWindow { get; set; } = TimeSpan.FromMinutes(15);
     /// <summary>ロールバックの実行系API（再認証のoptions・実行）を有効にするか。<b>既定 false</b>（false の間は両方がイベント不明と同じ404。設計 4.11。既定を true にするのはPR⑤。検査ハーネスだけが true にする）。</summary>
     public bool EventRollbackExecuteEnabled { get; set; }
+    /// <summary>ロールバックの実行系を使えるイベントを絞る（QRQ18＝A。検証用イベントだけで確かめるため）。空のときは絞らない（<see cref="EventRollbackExecuteEnabled"/> が true なら全イベント）。値は環境変数 <c>SEM_EVENT_ROLLBACK_EVENTS</c>（イベントIDをカンマ区切り）。</summary>
+    public HashSet<string> EventRollbackOnlyEventIds { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>実行系を、このイベントで使えるか。無効の間、または許可リストにないイベントは false（どちらも不明イベントと同じ404にする）。</summary>
+    public bool EventRollbackAllowed(string eventId) => EventRollbackExecuteEnabled && (EventRollbackOnlyEventIds.Count == 0 || EventRollbackOnlyEventIds.Contains(eventId));
     /// <summary>本人の通知オプトアウトの保存：ユーザー別の1窓あたりの回数（暫定値。IPは既存の sem-event-admin）。</summary>
     public int NotificationPreferenceUserPermitLimit { get; set; } = 30;
     /// <summary>本人の通知の既定（メール／Push × 開催・準備・開始）の読取・保存：ユーザー別の1窓あたりの回数（暫定値。T64-1）。</summary>
@@ -166,6 +170,14 @@ public static class EventCreationEndpoints
     {
         services.AddOptions<EventAdminOptions>();
         services.Configure<EventAdminOptions>(o => o.SheetImportEnabled = Environment.GetEnvironmentVariable("SEM_SHEET_IMPORT") == "1"); // 検査の Configure は後から上書きできる
+        // ロールバックの実行系（QRQ18＝A）：既定は無効。運用者が SEM_EVENT_ROLLBACK=1 で全イベント、SEM_EVENT_ROLLBACK_EVENTS=<id>,<id> で指定したイベントだけ有効にする（IDを指定すると、そのイベント以外は 1 でも無効）。
+        services.Configure<EventAdminOptions>(o =>
+        {
+            var ids = (Environment.GetEnvironmentVariable("SEM_EVENT_ROLLBACK_EVENTS") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(x => x.Length <= 64 && x.All(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_')).Take(20);
+            foreach (var x in ids) o.EventRollbackOnlyEventIds.Add(x);
+            o.EventRollbackExecuteEnabled = Environment.GetEnvironmentVariable("SEM_EVENT_ROLLBACK") == "1" || o.EventRollbackOnlyEventIds.Count > 0;
+        });
         services.TryAddSingleton<IPublicSheetFetcher>(_ => new HttpPublicSheetFetcher()); // 検査は先に別実装を登録する
         services.AddScoped<EventCreationService>();
         services.AddScoped<EventOverviewEditService>();
