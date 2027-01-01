@@ -25,6 +25,12 @@ module.exports = async function ({ page, context, base, check, appearanceReady, 
  check((await page.locator('h1').allTextContents()).join('|') === 'マイアカウント', '見出し h1 は「マイアカウント」1つだけ（区画は h2 以下）');
  const frames = await page.locator('.my-account section.panel:not([hidden]) > h2').allTextContents();
  check(frames[0] === 'メールアドレス' && frames[1] === 'パスキー' && frames.includes('あなたへの通知：端末設定') && frames.includes('あなたへの通知：通知する内容') && frames.includes('アカウント削除') && !frames.includes('プロフィール') && await page.locator('#my-profile-slot,#edit-profile,aside.profile-qr').count() === 0, 'マイアカウントの枠：メールアドレス／パスキー／あなたへの通知（端末設定・通知する内容）／（管理者以外は招待）／アカウント削除。プロフィールは別ページ（#/profile）'); 
+ { // マイアカウントでも、画面上部の「通知」の未読件数が「—」へ戻らない（引き継ぎの確認の後にヘッダーを描き直していた）
+  await page.waitForFunction(() => /^\d+$/.test(document.querySelector('#unread-count')?.textContent || ''), null, { timeout: 15000 });
+  await page.waitForResponse(r => r.url().includes('/api/ui/account/recovery'), { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  check(/^\d+$/.test(await page.locator('#unread-count').textContent()) && ((await page.locator('#unread-count').getAttribute('aria-label')) || '').startsWith('未読') && !(await page.locator('#unread-count').getAttribute('aria-label')).includes('確認できません'), 'マイアカウントでも、「通知」の未読件数が数字のまま残る（「—」に戻らない）');
+ }
  { // QHD5・QHD6：隠していた2枠を表示する。枠の順は 通知 → 他のユーザーへの招待（管理者以外）→ 情報の引き継ぎ（利用できる時だけ）→ アカウント削除
   const order = await page.locator('.my-account > section.panel').evaluateAll(a => a.map(x => x.id));
   const iN = order.indexOf('my-content-frame'), iI = order.indexOf('my-invitation-frame'), iH = order.indexOf('my-handover-frame'), iD = order.indexOf('my-deletion-frame');

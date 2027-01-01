@@ -32,8 +32,8 @@
  async function session(signal){const response=await fetch('/api/auth/session',{cache:'no-store',credentials:'same-origin',signal});if(response.status===401){densityUser(null);return null;}const p=await json(response);if(!p||typeof p.id!=='string'||typeof p.displayName!=='string'||typeof p.isAdmin!=='boolean'||typeof p.managesEvents!=='boolean'||Object.keys(p).sort().join(',')!=='displayName,id,isAdmin,managesEvents')throw Error(fail);densityUser(p.id);return p;}
  async function post(action,value,signal){const csrf=await json(await fetch('/api/auth/csrf',{cache:'no-store',credentials:'same-origin',signal}));if(typeof csrf.token!=='string')throw Error(fail);return fetch('/api/auth/'+action,{method:'POST',cache:'no-store',credentials:'same-origin',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf.token},body:JSON.stringify(value)});}
  function header(){
-  const nav=$('#nav');nav.replaceChildren();
-  if(person){const messages=document.createElement('a');messages.href='#/messages';messages.innerHTML='通知 <span class="badge" id="unread-count" aria-label="未読数未確認">—</span>';nav.append(messages);}
+  const nav=$('#nav');const oldBadge=$('#unread-count'),keep=oldBadge&&person?{text:oldBadge.textContent,label:oldBadge.getAttribute('aria-label')}:null;nav.replaceChildren();
+  if(person){const messages=document.createElement('a');messages.href='#/messages';messages.innerHTML='通知 <span class="badge" id="unread-count" aria-label="未読数未確認">—</span>';nav.append(messages);/* 画面の途中でヘッダーを描き直しても、すでに読めた未読件数を「—」へ戻さない（マイアカウントは、引き継ぎの確認の後にヘッダーを描き直す） */if(keep&&keep.text!=='—'){const b=messages.querySelector('#unread-count');b.textContent=keep.text;if(keep.label)b.setAttribute('aria-label',keep.label);}}
   $('#header-drawer')?.remove();const drawer=document.createElement('nav');drawer.id='header-drawer';drawer.className='header-drawer';drawer.hidden=true;drawer.setAttribute('aria-label','サイトメニュー');
   if(person){const tree=document.createElement('div');tree.id='menu-tree';drawer.append(tree);}
   else{const link=document.createElement('a');link.href='#/login';link.textContent='ログイン';drawer.append(link);}
