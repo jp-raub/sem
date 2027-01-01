@@ -170,7 +170,7 @@ static class PhaseChecks
 
         // ---- 編集用読取 ---------------------------------------------------------------------------------
         var ed = await Ed(m, E1);
-        Check(ed.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["activeId", "canUnpublish", "effectiveId", "mode", "phaseVersion", "phases"]), "編集用読取の項目 " + string.Join(",", ed.EnumerateObject().Select(p => p.Name)));
+        Check(ed.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).SequenceEqual(["activeId", "canUnpublish", "effectiveId", "mode", "phaseVersion", "phases", "viewAfterRecruitment"]), "編集用読取の項目 " + string.Join(",", ed.EnumerateObject().Select(p => p.Name)));
         Check(ed.GetProperty("phases").EnumerateArray().All(p => p.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["activateAt", "deactivateAt", "id", "kind", "maxPicks", "name", "sortOrder"])), "フェーズの項目（IsActive・DeletedAtを出さない）");
         Check(ed.GetProperty("phases").GetArrayLength() == 2 && ed.GetProperty("mode").GetString() == "auto" && ed.GetProperty("activeId").ValueKind == JsonValueKind.Null && Eff(ed) == E1 + ":hidden" &&
               System.Text.RegularExpressions.Regex.IsMatch(Ver(ed), "^[0-9a-f]{64}$"), "初期は固定2件・自動・有効は非表示・版は64桁hex");
@@ -625,6 +625,29 @@ static class PhaseChecks
             Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-20T00:00:00.000Z"), t0)?.Id == "q12:c", "募集の期間が終わって開催日時の前は、直前のフェーズを維持する");
             Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-09T00:00:00.000Z"), t0)?.Id == "q12:v", "開催日時を過ぎたら閲覧");
             Check(Sem.Web.Runtime.EventListReader.Effective(Ev("2026-11-20T00:00:00.000Z"), DateTimeOffset.Parse("2026-10-20T00:00:00Z"))?.Id == "q12:h", "募集がまだ一度も始まっていなければ非表示");
+            // 「閲覧のみに切り替える」を選んだイベントは、募集の期間が終わったら開催日時を待たずに閲覧へ切り替わる（QTT12=B）。募集中・未開始の判定は変わらない。
+            SessionEvent View(string start) { var e = Ev(start); e.ViewAfterRecruitment = true; return e; }
+            Check(Sem.Web.Runtime.EventListReader.Effective(View("2026-11-20T00:00:00.000Z"), t0)?.Id == "q12:v", "「閲覧のみ」を選ぶと、募集の期間が終わったあと開催日時の前も閲覧");
+            Check(Sem.Web.Runtime.EventListReader.Effective(View("2026-11-20T00:00:00.000Z"), DateTimeOffset.Parse("2026-11-03T00:00:00Z"))?.Id == "q12:c", "「閲覧のみ」でも、募集の期間中はそのカスタムフェーズ");
+            Check(Sem.Web.Runtime.EventListReader.Effective(View("2026-11-20T00:00:00.000Z"), DateTimeOffset.Parse("2026-10-20T00:00:00Z"))?.Id == "q12:h", "「閲覧のみ」でも、募集がまだ一度も始まっていなければ非表示");
+        }
+        // 募集終了後の表示の保存（QTT12=B）：イベント管理者以上が、フェーズの保存で選べる。版が変わり、監査に残り、古い版は409。
+        {
+            var vEd = await Ed(a, E2); var vBefore = Ver(vEd);
+            Check(!vEd.GetProperty("viewAfterRecruitment").GetBoolean(), "既定は「直前のフェーズを維持」（viewAfterRecruitment=false）");
+            var vReq = Req(vBefore, vEd.GetProperty("mode").GetString()!, activeId: vEd.GetProperty("activeId").GetString(), custom: Existing(vEd)); vReq["viewAfterRecruitment"] = true;
+            var vSave = await a.Post(Path(E2), vReq);
+            var vAfter = vSave.Code == 200 ? vSave.Json() : default;
+            Check(vSave.Code == 200 && vAfter.GetProperty("viewAfterRecruitment").GetBoolean() && vAfter.GetProperty("phaseVersion").GetString() != vBefore, "「閲覧のみ」を保存でき、フェーズの版が変わる。実際：" + vSave.Code + " " + vSave.Body);
+            var vDetail = await h.Db(d => d.Audits.AsNoTracking().Where(x => x.EntityId == E2 && x.Detail != null && x.Detail.Contains("募集終了後の表示")).Select(x => x.Detail).ToListAsync());
+            Check(vDetail.Count == 1 && vDetail[0]!.Contains("直前のフェーズを維持 → 閲覧のみへ切り替える"), "監査に「募集終了後の表示：旧 → 新」だけを残す");
+            var vStaleReq = Req(vBefore, vEd.GetProperty("mode").GetString()!, activeId: vEd.GetProperty("activeId").GetString(), custom: Existing(vEd)); vStaleReq["viewAfterRecruitment"] = true;
+            var vStale = await a.Post(Path(E2), vStaleReq);
+            Check(vStale.Code == 409 && Code(vStale) == "phaseVersion", "古い版からの保存は409（黙って上書きしない）");
+            var vBad = Req(Ver(vAfter), vAfter.GetProperty("mode").GetString()!, activeId: vAfter.GetProperty("activeId").GetString(), custom: Existing(vAfter)); vBad["viewAfterRecruitment"] = "yes";
+            Check((await a.Post(Path(E2), vBad)).Code == 400, "viewAfterRecruitment は真偽値だけ（400）");
+            var vBack = Req(Ver(vAfter), vAfter.GetProperty("mode").GetString()!, activeId: vAfter.GetProperty("activeId").GetString(), custom: Existing(vAfter)); vBack["viewAfterRecruitment"] = false;
+            Check((await a.Post(Path(E2), vBack)).Code == 200 && !(await Ed(a, E2)).GetProperty("viewAfterRecruitment").GetBoolean(), "「維持」へ戻せる");
         }
 
         // ---- 境界：CSRF・Origin・クエリ・本文上限・Content-Type・method ---------------------------------------
