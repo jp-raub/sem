@@ -119,7 +119,7 @@ static class SpectatorChecks
         var reuseOther = await Spec(b, E, "c0", op: op1);
         Check(reuse.Code == 409 && Code(reuse) == "operationId" && reuseOther.Code == 200, "別内容の同じ操作番号は409 operationId（他の利用者の同じ番号は別の操作）");
         await h.Db(async d => await d.EventSpectators.Where(x => x.UserId == ub.Id).ExecuteDeleteAsync());
-        await h.Db(async d => { await d.RegistrationOperations.Where(x => x.ActorId == ub.Id).ExecuteDeleteAsync(); await d.Audits.Where(x => x.ActorId == ub.Id).ExecuteDeleteAsync(); await d.EventParticipantStates.Where(x => x.UserId == ub.Id).ExecuteDeleteAsync(); });
+        await h.Db(async d => { await d.RegistrationMailItems.Where(x => x.UserId == ub.Id).ExecuteDeleteAsync(); await d.RegistrationOperations.Where(x => x.ActorId == ub.Id).ExecuteDeleteAsync(); await d.Audits.Where(x => x.ActorId == ub.Id).ExecuteDeleteAsync(); await d.EventParticipantStates.Where(x => x.UserId == ub.Id).ExecuteDeleteAsync(); });
         before = await AnswerChecks.AState(h);
         var again = await Spec(a, E, "c0");
         Check(again.Code == 409 && Code(again) == "already" && NoStore(again) && before == await AnswerChecks.AState(h), "申込み済みの再申込み（新しい操作番号）は409 already で何も書かない");

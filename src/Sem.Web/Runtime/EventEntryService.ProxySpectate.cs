@@ -109,6 +109,8 @@ public sealed partial class EventEntryService
         db.ChangeTracker.Clear();
         // 本人の受信箱・Push・メール（操作したのは管理者なので、本人の端末は除かない）。同じトランザクション。
         await RegistrationNotices.AddSimpleAsync(db, protection.CreateProtector(BusinessMailOutbox.ProtectorPurpose), e, waitlisted ? RegistrationNotices.SpectatorWaitingKind : RegistrationNotices.SpectatorConfirmedKind, key, key, subject, now, null, ct);
+        await db.SaveChangesAsync(ct); // メールの送信待ち（RegistrationMailItems）は追加だけで保存しないため、ここで同じコミットへ入れる
+        db.ChangeTracker.Clear();
         return new(EventEntryStatus.Ok, Waitlisted: waitlisted);
     }
 }

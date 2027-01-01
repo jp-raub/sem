@@ -61,6 +61,7 @@ static class ProxySpectateChecks
             && !(audits[0].Detail ?? "").Contains("合成") && !(audits[0].Detail ?? "").Contains(sa.Id), "操作記録（操作者・対象者・理由）と監査（操作者・理由だけ。対象者の名前・IDなし）");
         var inbox = await h.Db(d => d.Messages.AsNoTracking().Where(x => x.UserId == sa.Id).ToListAsync());
         Check(inbox.Count == 1 && inbox[0].Title.Contains("観覧が確定しました"), "本人の受信箱へ「観覧が確定しました」を1通");
+        Check(await h.Db(d => d.RegistrationMailItems.AsNoTracking().CountAsync(x => x.EventId == E && x.UserId == sa.Id && x.Kind == "SpectatorConfirmed" && x.Status == "Pending")) == 1, "「観覧が確定しました」のメールの送信待ち（集約の入口）も、同じコミットで1件積まれる");
         // 冪等：同じ操作番号・同じ内容は200で重複しない。別内容は409 operationId。
         var again = await PSpec(m, E, sa, "c0", op1);
         Check(again.Code == 200 && await h.Db(d => d.EventSpectators.CountAsync(x => x.EventId == E)) == 1 && await h.Db(d => d.Messages.CountAsync(x => x.UserId == sa.Id)) == 1, "同じ操作番号の再送は200で、重複して申し込まない・通知しない");
