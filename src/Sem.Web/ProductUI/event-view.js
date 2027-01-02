@@ -3207,7 +3207,7 @@ window.SemEventView=(()=>{
      nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
      // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
      if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
-   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。入力した理由はそのメールに含まれます。'));
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。'+(m.spec?'観覧の解除メールには、入力した理由は含まれません（理由は監査に記録されます）。':'入力した理由はそのメールに含まれます。')));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
    submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
