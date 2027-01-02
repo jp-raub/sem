@@ -409,6 +409,11 @@
    throw fail('結果を確認できませんでした。反映済みかもしれません。「同じ操作をもう一度送る」を押すと、同じ操作番号で送り直します（二重には反映されません）。');
   }
   if (g !== generation) throw Object.assign(Error('stale'), { name: 'AbortError' });
+  // 5xx：保存のあとの後続の処理（接続確認の記録など）で失敗した可能性があり、反映済みかもしれない。通信切れと同じく、同じ操作番号で送り直す。
+  if (r.status >= 500) {
+   uncertain = { kind, action, body };
+   throw fail('結果を確認できませんでした。反映済みかもしれません。「同じ操作をもう一度送る」を押すと、同じ操作番号で送り直します（二重には反映されません）。');
+  }
   uncertain = null;
   if (r.status === 401 || (setupMode && r.status === 403)) { ctxRef.unauthorized(); throw fail(''); }
   return r;
