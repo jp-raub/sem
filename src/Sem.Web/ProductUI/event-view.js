@@ -3196,7 +3196,7 @@ window.SemEventView=(()=>{
    if(m.kind==='answers')nodes.push(...pxAnsConfirmNodes(m));
    else if(m.kind==='spectate')nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、観覧として申し込みます（満員のときはキャンセル待ちになります）。あなたの名前を添えて、本人へ受付の通知が届きます（省略できません）。入力した理由は監査に記録されます。'));
    else if(m.kind==='register'){
-    nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（監査にも記録されます）。'));
+    nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの代わりに、次のパートを登録します。あなたの名前を添えて、本人へメールとイベント画面で通知されます（省略できません）。入力した理由はそのメールに含まれます（本人に5分以内に続けて別の変更があり、メールが1通にまとめられたときは、理由が入らないことがあります）（監査にも記録されます）。'));
     if(!m.free.length)nodes.push(el('p',{id:'proxy-pick-empty',class:'error'},PX_ERR.none));
     else{
      const box=el('fieldset',{id:'proxy-pick-list'});box.append(el('legend',{},'登録するパート（空きのあるパート）'));
@@ -3207,7 +3207,7 @@ window.SemEventView=(()=>{
      nodes.push(box,el('p',{id:'proxy-reg-limit',class:'tiny muted',role:'status'}));
      // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
      if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
-   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。'+(m.spec?'観覧の解除メールには、入力した理由は含まれません（理由は監査に記録されます）。':'入力した理由はそのメールに含まれます。')));
+   }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。'+(m.spec?'観覧の解除メールには、入力した理由は含まれません（理由は監査に記録されます）。':'入力した理由はそのメールに含まれます（本人に5分以内に続けて別の変更があり、メールが1通にまとめられたときは、理由が入らないことがあります）。')));
    const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査には先頭の100文字まで記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
    submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
