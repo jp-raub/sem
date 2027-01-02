@@ -14,9 +14,12 @@
 #   … | sudo bash -s -- --purge
 #
 # 空にするもの：SEMのコンテナの /data（DB＝アカウント・イベント・設定・履歴、鍵、起動時の保全）と /backup（日次・手動・設定などのバックアップ）の中身。
-# 触れないもの：/secrets などほかのマウント（Push用の秘密鍵）、compose・環境変数、更新役（sem-cd）の設定と更新前バックアップ、イメージ。
+# 作り直すもの：Push用の秘密鍵と公開鍵（前の鍵は消し、同じ場所へ新しい鍵を作る。設定の公開鍵も書き換える）。
+# 外す設定：あとから足した環境変数（SEM_SHEET_IMPORT・SEM_EVENT_ROLLBACK・SEM_EVENT_ROLLBACK_EVENTS・SEM_MAIL_*）。
+# 片付けるもの：更新役（sem-cd）の更新前バックアップと、ほかの運用スクリプトが残した設定の控え（退避へ移す）。
+# 残すもの：SEMと自動更新が動くのに要る設定（公開URL・保存先・信頼プロキシ・Pushの連絡先・マウント・更新役の設定とプログラム）、イメージ。
 # 退避先：更新役の backup_root の reset-<UTC時刻>（root だけが読める。DBと鍵を含むので秘密として扱う）。更新役の整理では消えない。
-# 途中で失敗したら、退避から元へ戻して起動し直す。秘密値・パス以外の中身は表示しない（初回設定のコードだけは、入力に必要なので表示する）。
+# 途中で失敗したら、退避から元へ戻して起動し直す。秘密値や保存した中身は表示しない（初回設定のコードだけは、入力に必要なので表示する）。
 set -uo pipefail
 export PATH=${CHECK_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
 umask 077
@@ -48,6 +51,58 @@ compose() {
 insp() { "$DOCKER" inspect -f "$1" "$CID" 2>/dev/null; }
 envof() { insp '{{range .Config.Env}}{{println .}}{{end}}' | grep -m1 "^$1=" | cut -d= -f2-; }
 running() { [ "$(insp '{{.State.Running}}')" = true ]; }
+
+# 設定ファイル（JSON）のSEMサービスの環境変数を調べる／書き換える。値は表示しない（出すのは外す変数の名前と、公開鍵の有無だけ）。
+edit_config() { # $1=scan|apply $2=今の公開鍵 $3=新しい公開鍵
+  python3 -I -c 'import json,re,sys
+action,service,old,new=sys.argv[1:5]
+DROP=re.compile("SEM_(SHEET_IMPORT|EVENT_ROLLBACK|EVENT_ROLLBACK_EVENTS|MAIL_[A-Z_]+)")
+PUB="SEM_PUSH_VAPID_PUBLIC_KEY"
+for path in sys.argv[5:]:
+    doc=json.load(open(path,encoding="utf-8")); svc=(doc.get("services") or {}).get(service)
+    env=svc.get("environment") if isinstance(svc,dict) else None
+    if not env: continue
+    pairs=list(env.items()) if isinstance(env,dict) else [tuple(str(x).split("=",1)) if "=" in str(x) else (str(x),None) for x in env]
+    out=[]; changed=False
+    for k,v in pairs:
+        if DROP.fullmatch(k): print("DROP "+k); changed=True; continue
+        if k==PUB and v is not None and v==old: print("PUB"); v=new; changed=True
+        out.append((k,v))
+    if action=="apply" and changed:
+        svc["environment"]=dict(out) if isinstance(env,dict) else [k if v is None else k+"="+v for k,v in out]
+        text=json.dumps(doc,ensure_ascii=False,indent=2)+"\n"
+        with open(path,"r+",encoding="utf-8") as f: f.write(text); f.truncate()  # 所有者・権限はそのまま
+' "$1" "$SERVICE" "$2" "$3" "${FILES[@]}"
+}
+extra_names() { insp '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1 | grep -E '^SEM_(SHEET_IMPORT|EVENT_ROLLBACK|EVENT_ROLLBACK_EVENTS|MAIL_[A-Z_]+)$' | sort -u; }
+
+# Push用の鍵と設定ファイルが、このスクリプトで作り直せる形かを確かめる（読み取りだけ）。
+inspect_settings() {
+  local priv type name src dest rw scan
+  PUSH_KEY="" PUSH_PUB=$(envof SEM_PUSH_VAPID_PUBLIC_KEY); priv=$(envof SEM_PUSH_VAPID_PRIVATE_KEY_FILE)
+  scan=$(edit_config scan "$PUSH_PUB" "" 2>/dev/null) || die "SEMの設定ファイルを読めません（JSONではない形式）"
+  [ "$(printf '%s\n' "$scan" | sed -n 's/^DROP //p' | sort -u)" = "$(extra_names)" ] || die "設定ファイルと、動いているSEMの環境変数が食い違っています"
+  [ -n "$priv" ] || return 0
+  command -v openssl >/dev/null 2>&1 || die "openssl が見つかりません（Push用の鍵を作り直せません）"
+  while IFS='|' read -r type name src dest rw; do
+    [ -n "$dest" ] || continue
+    case "$priv" in "$dest") PUSH_KEY=$src ;; "$dest"/*) PUSH_KEY="$src${priv#"$dest"}" ;; esac
+  done < <(insp '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{println}}{{end}}')
+  [ -n "$PUSH_KEY" ] && [ -f "$PUSH_KEY" ] && [ ! -L "$PUSH_KEY" ] || die "Push用の秘密鍵の場所が分かりません"
+  [ "$(printf '%s\n' "$scan" | grep -c '^PUB$')" = 1 ] || die "Push用の公開鍵を、設定ファイルから見つけられません"
+}
+
+renew_settings() { # 新しいPush用の鍵を作り、設定を書き換える（所有者・権限はそのまま）
+  local pem="" pub=""
+  if [ -n "$PUSH_KEY" ]; then
+    pem=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null) || return 1
+    pub=$(printf '%s\n' "$pem" | openssl pkey -pubout -outform DER 2>/dev/null | tail -c 65 | base64 -w0 | tr '+/' '-_' | tr -d '=')
+    [[ "$pub" =~ ^[A-Za-z0-9_-]{87}$ ]] || return 1
+    printf '%s\n' "$pem" > "$PUSH_KEY" || return 1
+  fi
+  NEW_PUB=$pub
+  edit_config apply "$PUSH_PUB" "$pub" >/dev/null && compose config -q >/dev/null 2>&1
+}
 
 # 対象のコンテナと保存先を特定する。想定と違う配置なら、何も変更せずに止まる。
 locate() {
@@ -84,6 +139,7 @@ locate() {
     s=$(realpath -m "$s"); case "$root/" in "$s"/*) die "退避先が、空にする場所の中にあります（想定外の配置）" ;; esac
   done
   AREAS=(data); [ -z "$BACKUP_MOUNT" ] || AREAS+=(backup)
+  inspect_settings
 }
 
 mount_of() { [ "$1" = data ] && printf '%s' "$DATA_MOUNT" || printf '%s' "$BACKUP_MOUNT"; }
@@ -123,18 +179,43 @@ with tarfile.open(sys.argv[1],"r:") as t:
             while f.read(1<<20): pass
 sys.exit(0 if n else 1)' "$dir/$area.tar" || return 1
   done
-  (cd "$dir" && sha256sum ./*.tar > SHA256SUMS && sync) || return 1
+  # 設定ファイルとPush用の秘密鍵（元の場所も控える）
+  local f n=0
+  mkdir "$dir/files" || return 1
+  for f in "${FILES[@]}" ${PUSH_KEY:+"$PUSH_KEY"}; do
+    n=$((n + 1)); cp -p -- "$f" "$dir/files/$n" && printf '%s\n' "$f" >> "$dir/files/list" || return 1
+  done
+  (cd "$dir" && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS && sync) || return 1
   PARTIAL="" ARCHIVE=$dir
 }
 
 put_back() { # $1=退避の場所
-  local area
+  local area f n=0
   (cd "$1" && sha256sum -c --quiet SHA256SUMS) || return 1
+  while IFS= read -r f; do n=$((n + 1)); cat -- "$1/files/$n" > "$f" || return 1; done < "$1/files/list"
   for area in "${AREAS[@]}"; do
     [ -f "$1/$area.tar" ] || continue
     box "$area" rw find /area -mindepth 1 -delete </dev/null || return 1
     box "$area" rw tar -C /area --numeric-owner -xpf - < "$1/$area.tar" || return 1
   done
+}
+
+# 更新役の更新前バックアップと、ほかの運用スクリプトが残した設定の控えを、退避へ移す／退避から戻す。
+updater_backups() { find "$1" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -E '/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$'; }
+NOTES=(sheet-import-backup event-rollback-backup mail-env-backup)
+move_into() { # $1=移す先（なければ作る）。標準入力は移すもの。同じ名前があれば移さない
+  local p
+  while IFS= read -r p; do mkdir -p -m 0700 "$1" && [ ! -e "$1/$(basename "$p")" ] && mv -- "$p" "$1/" || return 1; done
+}
+tuck_away() {
+  local d
+  updater_backups "$BACKUP_ROOT" | move_into "$ARCHIVE/updater" || return 1
+  for d in "${NOTES[@]}"; do [ ! -d "$STATE/$d" ] || printf '%s\n' "$STATE/$d" | move_into "$ARCHIVE/notes" || return 1; done
+}
+bring_out() { # $1=退避の場所
+  local d
+  updater_backups "$1/updater" | move_into "$BACKUP_ROOT" || return 1
+  for d in "${NOTES[@]}"; do [ ! -d "$1/notes/$d" ] || find "$1/notes/$d" -mindepth 1 -maxdepth 1 | move_into "$STATE/$d" || return 1; done
 }
 
 health() { # 200 なら ready、503 なら固定語、それ以外は空
@@ -145,10 +226,16 @@ health() { # 200 なら ready、503 なら固定語、それ以外は空
   code=${body##*$'\n'}
   case "$code" in 200) echo ready ;; 503) printf '%s' "$body" | grep -o '"status":"[a-z-]*"' | head -n 1 | cut -d'"' -f4 ;; esac
 }
-start_and_wait() { # $1=期待する語（|区切り）
+# いまの設定でコンテナを作り直す（更新役と同じ引数。イメージは同じもの）。
+recreate() {
+  compose up -d --no-build --no-deps --pull never --force-recreate "$SERVICE" >/dev/null 2>&1 || return 1
+  CID=$(compose ps -a -q "$SERVICE" 2>/dev/null | head -n 1)
+  [ -n "$CID" ] && [ "$(insp '{{.Image}}')" = "$IMAGE" ]
+}
+start_and_wait() { # $1=期待する語（|区切り） $2=same なら作り直さず、同じコンテナを起動する
   local i
   STARTED=$(date +%s)
-  "$DOCKER" start "$CID" >/dev/null || return 1
+  if [ "${2:-}" = same ]; then "$DOCKER" start "$CID" >/dev/null || return 1; else recreate || return 1; fi
   for i in $(seq 1 "$START_TRIES"); do
     WORD=$(health)
     if [ -n "$WORD" ]; then case "|$1|" in *"|$WORD|"*) return 0 ;; esac; fi
@@ -204,7 +291,7 @@ check_space() {
 back_out() { # まだ空にしていない段階の失敗
   echo "失敗: $1。データは変更していません。元のまま起動し直します" >&2
   [ -z "${PARTIAL:-}" ] || rm -rf -- "$PARTIAL"
-  start_and_wait "$ANY" || echo "起動を確認できません。docker logs と sudo sem-cd status を確認してください" >&2
+  start_and_wait "$ANY" same || echo "起動を確認できません。docker logs と sudo sem-cd status を確認してください" >&2
   release_updater; exit 1
 }
 roll_back() { # 空にし始めた後の失敗：退避から戻す
@@ -247,16 +334,23 @@ do_check() {
   read_status
   echo "== 対象"
   echo "  $(envof SEM_AUTH_ORIGIN)（コンテナ $(insp '{{.Name}}' | tr -d /)）"
-  echo "  状態: $(health || true)／更新役: phase=$PHASE paused=$PAUSED blocked=$BLOCKED"
+  echo "  状態: $(health | grep . || echo 応答なし)／更新役: phase=$PHASE paused=$PAUSED blocked=$BLOCKED"
   echo "== リセットで空になるもの（空にする前に退避する）"
   for area in "${AREAS[@]}"; do
     [ "$area" = data ] && a="アカウント・イベント・設定・履歴・鍵" || a="画面に出るバックアップすべて"
     echo "  /$area（$a）: $(count_files "$area")ファイル、$(box "$area" ro du -sh /area </dev/null | cut -f1)"
   done
+  n=$(updater_backups "$BACKUP_ROOT" | grep -c .)
+  echo "  自動更新が更新前に取ったバックアップ: ${n}件"
+  echo "  あとから足した設定: $(extra_names | paste -sd ' ' - | grep . || echo なし)"
+  echo "== 新しく作り直すもの"
+  [ -n "$PUSH_KEY" ] && echo "  Push用の秘密鍵と公開鍵" || echo "  なし（Pushは未設定）"
   echo "== そのまま残るもの"
-  echo "  Push用の秘密鍵（/secrets）、環境変数・compose、更新役の設定"
-  n=$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -cE '/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$')
-  echo "  更新役の更新前バックアップ: ${n}件（リセット前のデータを含む。更新が進むと古い順に消える）"
+  echo "  SEMと自動更新が動くのに要る設定（公開URL・保存先・プロキシ・マウントなど）"
+  if [ -n "$PUSH_KEY" ]; then
+    a=$(find "$(dirname "$PUSH_KEY")" -mindepth 1 -maxdepth 1 ! -path "$PUSH_KEY" -printf '%f ' 2>/dev/null)
+    [ -z "$a" ] || echo "  Push用の秘密鍵と同じ場所にある、ほかのファイル: $a"
+  fi
   echo "== 退避（これまでのリセット）"
   a=$(archives '*'); [ -n "$a" ] && printf '%s\n' "$a" | sed 's/^/  /' || echo "  なし"
   check_space && echo "退避先の空き容量: 足ります" || echo "退避先の空き容量: 足りません（リセットは始まりません）"
@@ -274,8 +368,11 @@ do_reset() {
   echo "退避しました: $ARCHIVE"
   local area
   for area in "${AREAS[@]}"; do empty_area "$area" || roll_back "/$area を空にできません"; done
+  renew_settings || roll_back "Push用の鍵と設定を作り直せません"
   echo "空にしました。起動し直します"
   start_and_wait setup-pending || roll_back "初回設定の画面が起動しません"
+  [ "$(envof SEM_PUSH_VAPID_PUBLIC_KEY)" = "$NEW_PUB" ] && [ -z "$(extra_names)" ] || roll_back "作り直した設定が、起動したSEMに反映されていません"
+  tuck_away || echo "注意: 自動更新のバックアップか設定の控えの一部を、退避へ移せませんでした（リセットは終わっています）"
   trap - INT TERM HUP PIPE
   echo "リセットが終わりました。"
   wait_setup
@@ -304,6 +401,7 @@ do_restore() {
   put_back "$from" || roll_back "戻す処理に失敗しました"
   start_and_wait "$ANY" || roll_back "戻したデータで起動しません"
   trap - INT TERM HUP PIPE
+  bring_out "$from" || echo "注意: 自動更新のバックアップか設定の控えの一部は、退避に残っています（データは戻っています）"
   echo "戻しました: $(basename "$from")"
   case "$WORD" in migration-*) echo "リセット後に更新があったため、マイグレーションの適用待ちです。画面から適用してください。" ;; esac
   release_updater
@@ -334,7 +432,7 @@ main() {
   mapfile -t FILES < <(cfg compose_files)
   [ -n "$PROJECT" ] && [ -n "$SERVICE" ] && [ -n "$STATE" ] && [ -d "$BACKUP_ROOT" ] && [ -n "${FILES[0]:-}" ] || die "更新役の設定を読めません"
   ANY='ready|migration-held|migration-applying|migration-failed|setup-pending'
-  STARTED="" PARTIAL="" ARCHIVE="" WORD=""
+  NEW_PUB="" STARTED="" PARTIAL="" ARCHIVE="" WORD=""
   if [ "$mode" != check ] && [ "$mode" != finish ]; then
     exec 9>"$STATE/reset-data.lock" && flock -n 9 || die "このスクリプトが別の画面で動いています（先にそちらを Ctrl+C で閉じてください）"
   fi
