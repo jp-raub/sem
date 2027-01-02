@@ -425,6 +425,12 @@ module.exports = async function ({ browser, reference, base, check, appearanceRe
    await waitStatus(admin, 'error', '結果を確認できませんでした');
    check(await admin.page.locator('#mail-retry').isVisible() && await stateOf(admin, '#mail-pending') === 'awaiting', 'やり直しの通信失敗も成功にせず、再送を出す');
    await admin.page.unroute('**/api/admin/mail-settings/resend');
+   // サーバーが保存したあとの処理で500を返す場合もあり得る。反映済みかもしれないので、通信失敗と同じく失敗と断定せず、同じ操作の再送を出す。
+   await admin.page.route('**/api/admin/mail-settings/resend', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'x' }) }));
+   await admin.page.click('#mail-resend');
+   await waitStatus(admin, 'error', '結果を確認できませんでした');
+   check(await admin.page.locator('#mail-retry').isVisible() && await stateOf(admin, '#mail-pending') === 'awaiting' && (await lastMail('b')).count === mails + 1, '500（保存後の失敗かもしれない）も、失敗と断定せず「同じ操作をもう一度送る」を出す（承認待ちは変わらず、メールは増えない）');
+   await admin.page.unroute('**/api/admin/mail-settings/resend');
    await admin.page.route('**/api/admin/mail-settings/resend', route => route.fulfill({ status: 429, contentType: 'application/json', body: '{}' }));
    await admin.page.click('#mail-resend');
    await waitStatus(admin, 'error', '接続確認・確認メールの上限（1時間に5回）に達しました');
