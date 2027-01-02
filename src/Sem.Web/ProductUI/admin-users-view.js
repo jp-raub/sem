@@ -4,7 +4,7 @@
 // 固定mockの account-management.js のDOM（表・role-tags・account-name・モーダルの fieldset／認証リセットの追加確認）を使い、模擬の保存・ブラウザー保存領域の利用は移植しない。
 // 同じ画面の「演奏パートのプリセット」（WP11 PR②）と「プロフィールの追加設問」（WP13 PR④）は、1つの編集モードで下書きにし、プリセット→プロフィール設問の順に別の要求で確定する。
 // 全体管理者の権限（WP22 PR②）の編集は、ユーザー一覧ページ（#/admin/accounts、T29 PR-5〜7）だけで行う。このサービス管理の編集モードには権限の下書きを持たない（T29 PR-8で撤去）。
-// サイト名・説明（WP22 PR④）は、見出しの直後の「サイトの基本設定」で同じ編集モードの下書きにし（入力のたびにヘッダーへ下書きプレビュー。サーバーへは送らない）、最初に POST /api/ui/site-settings へ確定する。
+// サービス名・説明（WP22 PR④）は、見出しの直後の「サイトの基本設定」で同じ編集モードの下書きにし（入力のたびにヘッダーへ下書きプレビュー。サーバーへは送らない）、最初に POST /api/ui/site-settings へ確定する。
 // サイトのテーマ設定（既定テーマ・テーマ定義・配色の追加。WP22 PR⑥を集約）は、編集モードに入らず、共通設定を開いたとき編集用GETを1回読んで最初から編集でき、下書き（プレビューは SemAppearanceView.preview）が1つ以上あるときだけ枠の中に保存・キャンセルを出し、POST /api/ui/themes へ確定する（ほかの区画の編集モードとは独立）。
 // 編集モードの保存順：サイト設定→プリセット→プロフィールの追加設問。サービス全体のPush配信は切り替えられず、VAPID設定の有無の表示だけを「サイトの基本設定」の直後に出す（読取専用）。
 // プロフィール編集は未接続、アカウント削除は提供しない。メール・Credential ID・トークン・assertionはDTO・DOM・URL・保存領域・コンソールへ出さず、
@@ -241,7 +241,7 @@ window.SemAdminUsers=(()=>{
   replacePanels();paintBar();themePreview();
   if(focus)document.querySelector(focus)?.focus({preventScroll:true});
  }
- const IDLE='サイト名・説明の入力、任意通知のPush配信のON/OFF、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、サイト設定、Push配信、プリセット、プロフィールの追加設問の順に確定します。招待の緊急失効などは招待管理で行います。';
+ const IDLE='サービス名・説明の入力、任意通知のPush配信のON/OFF、プリセット・プロフィールの追加設問の追加・改名・使用停止・削除・並び替えは下書きです。「変更を保存」で、サイト設定、Push配信、プリセット、プロフィールの追加設問の順に確定します。招待の緊急失効などは招待管理で行います。';
  function mountBar(){
   if(document.querySelector('.edit-bar'))return;
   const bar=document.createElement('div');bar.className='edit-bar float-save';
@@ -263,7 +263,7 @@ window.SemAdminUsers=(()=>{
   const root=env.app;
   root.querySelectorAll('.invitation-admin-ledger button,#admin-invitations-prev,#admin-invitations-next').forEach(b=>{b.disabled=true;b.dataset.editLocked='1';});
   const scope=root.querySelector('#unconnected-scope');
-  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、サイト名・説明・任意通知のPush配信・プリセット・プロフィールの追加設問だけを下書きにできます。招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。招待の緊急失効などは招待管理で行います。</p>');
+  if(scope&&!scope.querySelector('#edit-unconnected'))scope.insertAdjacentHTML('beforeend','<p class="tiny muted" id="edit-unconnected" role="status">編集モードの間は、サービス名・説明・任意通知のPush配信・プリセット・プロフィールの追加設問だけを下書きにできます。招待台帳の操作は、保存またはキャンセルで編集モードを終えるまで無効です。招待の緊急失効などは招待管理で行います。</p>');
  }
  // 編集モードに入る。テーマの編集用GETと本人の編集用GETを、ここで1回だけ読む（失敗したら入らない）。
  async function enter(scope,auto){
@@ -477,11 +477,11 @@ window.SemAdminUsers=(()=>{
 
  // ---- サイト設定（WP22 PR④） ----
  const SITE_DEFAULT='SESSION ROOM',SITE_NAME_MAX=60,SITE_DESC_MAX=80;
- const SITE_HELP={name:'ヘッダーとブラウザのタイトルに表示するサイト名です。60文字以内で指定してください。',description:'ヘッダーのサイト名の下に表示する短い説明です。80文字以内で指定できます。'};
+ const SITE_HELP={name:'ヘッダーとブラウザのタイトルに表示し、メール・通知の件名にも使うサービスの名前です。60文字以内で指定してください。',description:'ヘッダーのサービス名の下に表示する短い説明です。80文字以内で指定できます。'};
  // 固定mock（site-ui.js）のtoast文言と同じ。項目別の固定文言（サーバーの 400 の code と対応。入力値は含めない）。
- const SITE_TOAST='サイト名は必須です（60文字以内）。表示説明は80文字以内です。';
+ const SITE_TOAST='サービス名は必須です（60文字以内）。表示説明は80文字以内です。';
  const SF={
-  name:'サイト名は必須です（60文字以内）。使えない文字（制御文字など）は入力できません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
+  name:'サービス名は必須です（60文字以内）。制御文字・URL・{{ }}は使えません。',description:'表示説明は80文字以内です。使えない文字（制御文字など）は入力できません。',
   dailyDigestHourJst:'日次ダイジェストの送信時刻は、時（0〜23）と分（0〜59）で選んでください。',
   deliveryRetentionDays:'送信記録の保持日数は、-1以上の整数で入力してください（-1＝無制限、0＝残さない）。',
   body:'入力内容を確認してください。',operationId:'入力内容を確認してください。',expectedVersion:'入力内容を確認してください。',
@@ -537,14 +537,14 @@ window.SemAdminUsers=(()=>{
   if(!previewFn||!site?.editing||!site.ss.draft)return;
   const d=ssWire(site.ss.draft);previewFn({name:d.name||SITE_DEFAULT,description:d.description},confirmed);
  }
- // 固定mock（site-ui.js）の最終DOM（見出し→form-grid（サイト名・表示説明）→説明文）と同じ骨格。入力説明（?）は固定mockの annotate が付ける構造（文言は data-extra-text）。固定mock側は説明文の辞書に項目がなく表示の有無が読込の順序で揺れるため、製品側は常に表示し、?ボタンの操作でフロートの説明を出す。通知・競合時の「最新を読み込む」・項目別のエラーだけを製品側で足す。
+ // 固定mock（site-ui.js）の最終DOM（見出し→form-grid（サービス名・表示説明）→説明文）と同じ骨格。入力説明（?）は固定mockの annotate が付ける構造（文言は data-extra-text）。固定mock側は説明文の辞書に項目がなく表示の有無が読込の順序で揺れるため、製品側は常に表示し、?ボタンの操作でフロートの説明を出す。通知・競合時の「最新を読み込む」・項目別のエラーだけを製品側で足す。
  function sitePanel(){
   const {esc}=env,t=site.ss,editing=site.editing&&!!t.draft,lock=locked(),d=editing?t.draft:t.base,off=!editing||lock;
   const field=(id,name,label,key,required,max)=>{
    const err=editing?t.errors[key]:'';
    return `<label data-field-extra="${esc(SITE_HELP[key])}" data-explicit-required="false"><span class="compact-caption">${label}<span class="field-status${required?' required':''}"${off?' hidden':''}>${required?'必須':'任意'}</span></span><span class="field-help" data-extra-text="${esc(SITE_HELP[key])}"><button type="button" class="help-button" aria-label="入力説明を表示">?</button><span class="help-text" role="tooltip"></span></span><input id="${id}" name="${name}"${required?' required':''} maxlength="${max}" value="${esc(d[key])}" ${off?'disabled':''}${err?` aria-invalid="true" aria-describedby="site-error-${key}"`:''}>${err?`<span class="error tiny" id="site-error-${key}" data-site-error="${key}" role="alert">${esc(err)}</span>`:''}</label>`;
   };
-  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サイト名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。右下の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p></section><section class="panel" id="site-digest-frame"><h2>日次ダイジェストの送信時刻</h2>${digestBlock(t,editing,off,d)}</section><section class="panel" id="site-retention-frame"><h2>送信記録の保持日数</h2>${retentionBlock(t,editing,lock,d,off)}</section>`;
+  return `<section class="panel site-identity" id="admin-site-settings"><h2>サイト設定</h2>${beginBtn('ss')}${siteNotice?`<p id="admin-site-settings-notice" class="notice" role="status">${esc(siteNotice)}</p>`:''}${editing&&t.conflict?`<div class="actions"><button type="button" id="site-reload" class="compact" ${lock?'disabled':''}>最新を読み込む</button></div>`:''}<div class="form-grid">${field('site-name','SiteName','サービス名','name',true,SITE_NAME_MAX)}${field('site-subtitle','SiteSubtitle','表示説明','description',false,SITE_DESC_MAX)}</div><p class="tiny muted">${editing?'変更は下書きです。右下の保存で確定、取消で元に戻ります。':'サービス設定を編集すると変更できます。'}</p></section><section class="panel" id="site-digest-frame"><h2>日次ダイジェストの送信時刻</h2>${digestBlock(t,editing,off,d)}</section><section class="panel" id="site-retention-frame"><h2>送信記録の保持日数</h2>${retentionBlock(t,editing,lock,d,off)}</section>`;
  }
  // 送信記録の保持日数。固定mockに無い欄なので、固定mockの骨格（見出し→form-grid→説明文）の後ろへ1つの塊（#site-retention）として足す。
  // 日次ダイジェスト（管理者向けメール）の送信時刻。保持日数の塊（#site-retention。常に最後）の直前へ、同じ作りの塊（#site-digest）として足す。

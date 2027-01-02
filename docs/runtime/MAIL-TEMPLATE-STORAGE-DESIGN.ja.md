@@ -55,6 +55,8 @@
 
 ### 1.3 共通項目（サービス名・署名）の保存
 
+> 2027-01-02 更新：サービス名は共通設定の1か所（`ServiceSettings.Name`）に統一し、メール専用の名前は廃止した。現在の契約は [サービス名の接続](../ui/SERVICE-NAME-CONNECTION.ja.md)。以下の「サービス名」の保存・既定の書き出しは当時の記録。
+
 `MAIL-TEMPLATE-PLACEHOLDERS.ja.md` 5-1 は `MailTemplateSettings`（1行：`ServiceName`、`Signature`）を案にしていた。現状【事実】：`service_name` は定数 `"SEM"`、`signature` は値なし。既存の `ServiceSettings.Name` はサイト名で、行が無いときの既定は `"SESSION ROOM"`（`SiteSettingsEditService.cs:99,103,137-138`）であり、メールの「SEM」とは別の値。
 
 → この段で共通項目の保存を入れるかは **Q37**（8章）。推奨Bのとき、上の表と**同じmigration**に次の1表を足す（migration を2本に分けると manual の適用を運用者が2回行うことになるため）。

@@ -90,6 +90,9 @@ static class SiteSettingsChecks
         Check(e0.Code == 200 && Str(e0.Json(), "name") == "SESSION ROOM" && Str(e0.Json(), "description") == "" && Ver(e0.Json()) == 0, "行なしでSiteStatesもなければ \"SESSION ROOM\"・説明は空・版0");
         Check(p0.Code == 200 && Str(p0.Json(), "name") == "SESSION ROOM" && p0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["description", "name"]), "公開用はname・descriptionだけ（版を返さない）");
         Check(e0.Json().EnumerateObject().Select(x => x.Name).Order().SequenceEqual(["dailyDigestHourJst", "dailyDigestMinuteJst", "deliveryRetentionDays", "description", "name", "version"]) && e0.Json().GetProperty("deliveryRetentionDays").GetInt32() == 90 && e0.Json().GetProperty("dailyDigestHourJst").GetInt32() == 8, "編集用のキーはdailyDigestHourJst（既定8）・deliveryRetentionDays（既定90）・name・description・version");
+        const string shell = "<title>Session Room — UI Mock</title><b>♬ <span>SESSION ROOM<small>説明</small></span></b>";
+        Check(ServiceName.Brand(shell, "<b>A&B</b>") == "<title>&lt;b&gt;A&amp;B&lt;/b&gt;</title><b>♬ <span>&lt;b&gt;A&amp;B&lt;/b&gt;<small>説明</small></span></b>", "最初のHTMLへ入れるサービス名は必ずエンコードする");
+        Check(ServiceName.Brand(shell, null) == "<title>Session Room</title><b>♬ <span>SESSION ROOM<small>説明</small></span></b>", "サービス名が無ければ固定の既定のまま");
         await h.Db(async d => { d.SiteStates.Add(new SiteState { Id = 1, Name = "合成旧サイト名" }); await d.SaveChangesAsync(); });
         var e1 = await ca.Get(Editor);
         Check(Str(e1.Json(), "name") == "合成旧サイト名" && Ver(e1.Json()) == 0 && Str((await cg.Get(Site)).Json(), "name") == "合成旧サイト名", "行なしならSiteStatesの名前（版0・説明は空）");
@@ -106,6 +109,7 @@ static class SiteSettingsChecks
             ("名前が全角空白だけ", await Try("\u3000\u3000", ""), "name"), ("名前に制御文字", await Try("名前\u0007", ""), "name"), ("名前に改行", await Try("名前\n名前", ""), "name"),
             ("名前にゼロ幅文字", await Try("名\u200B前", ""), "name"), ("説明81字", await Try("名前", new string('い', 81)), "description"), ("説明に制御文字", await Try("名前", "説明\u0001"), "description"),
             ("説明に改行", await Try("名前", "一行目\n二行目"), "description"), ("emoji61字", await Try(string.Concat(Enumerable.Repeat("😀", 61)), ""), "name"),
+            ("名前にURL", await Try("https://example.invalid", ""), "name"), ("名前に差し込みの記号", await Try("{{service_name}}", ""), "name"),
             ("名前が文字列でない", await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"name\":1,\"description\":\"\"}"), "name"),
             ("説明がnull", await ca.Send(HttpMethod.Post, Save, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"name\":\"名前\",\"description\":null}"), "description"),
             ("operationIdが不正", await ca.Post(Save, Req(0, "名前", "", "not-a-guid")), "operationId"), ("operationIdが空GUID", await ca.Post(Save, Req(0, "名前", "", Guid.Empty.ToString())), "operationId"),
@@ -143,7 +147,7 @@ static class SiteSettingsChecks
         var firstState = stateRows.Single(x => x.BeforeState is null);
         var secondState = stateRows.Single(x => x.BeforeState is not null);
         string Field(string? json, string key) => Sem.Web.Runtime.AuditState.Parse(json)?.FirstOrDefault(x => x.Key == key).Value ?? "(なし)";
-        Check(Field(firstState.AfterState, "サイト名") == name60 && Field(secondState.BeforeState, "サイト名") == name60 && Field(secondState.AfterState, "サイト名") == emoji60 && Field(secondState.AfterState, "配信記録の保持日数") == "90" && !secondState.AfterState!.Contains("@"),
+        Check(Field(firstState.AfterState, "サービス名") == name60 && Field(secondState.BeforeState, "サービス名") == name60 && Field(secondState.AfterState, "サービス名") == emoji60 && Field(secondState.AfterState, "配信記録の保持日数") == "90" && !secondState.AfterState!.Contains("@"),
             "サイト設定の状態データ：初回は操作前なし、更新は操作前に前の名前・操作後に新しい名前（絵文字は \\u 表記でも解析で一致）");
         snapshot = await RoleChecks.All(h);
         var stale = await ca.Post(Save, Req(1, "古い版", "古い"));

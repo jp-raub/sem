@@ -26,14 +26,14 @@ public sealed partial class NotificationWorker
         _ => null
     };
 
-    static PushContent? BuildContent(IDataProtectionProvider? protection, string? message, SealedKeys? keys)
+    static PushContent? BuildContent(IDataProtectionProvider? protection, string? message, SealedKeys? keys, string service)
     {
         if (protection is null || message is null || keys is null || !PushPayloadEncryption.IsSupported) return null;
         PushSubscriptionKeys? opened = null; byte[]? plaintext = null;
         try
         {
             opened = PushDeviceService.OpenProtected(protection, keys.P256dh, keys.Auth);
-            plaintext = opened is null ? null : PushMessageContent.ForKind(message);
+            plaintext = opened is null ? null : PushMessageContent.ForKind(message, service);
             if (opened is null || plaintext is null) { opened?.Clear(); return null; }
             return new PushContent(plaintext, opened.P256dh, opened.Auth);
         }

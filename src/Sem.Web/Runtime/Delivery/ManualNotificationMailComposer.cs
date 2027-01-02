@@ -11,18 +11,18 @@ public static class ManualNotificationMailComposer
 {
     public const string MessagePurpose = "sem-manual-notification-mail";
 
-    public static OutgoingEmail Compose(string recipientId, string to, string eventTitle, string subject, string body)
+    public static OutgoingEmail Compose(string recipientId, string to, string eventTitle, string subject, string body, string service = ServiceName.Default)
     {
         var title = EventRollbackNotice.CleanTitle(eventTitle);
         var text = new StringBuilder();
-        text.Append("SEM（Session Event Manager）です。\n\n")
+        text.Append(service).Append(" です。\n\n")
             .Append("次のイベントの管理者から、お知らせが届きました。\n\n")
             .Append("イベント：").Append(title).Append('\n')
             .Append("件名：").Append(subject).Append("\n\n")
             .Append(body.Replace("\r\n", "\n", StringComparison.Ordinal)).Append("\n\n")
-            .Append("同じお知らせは、SEM のメッセージ（受信箱）でも確認できます。\n");
-        text.Append("このメールは、SEM の通知設定で「管理者からのお知らせをメールでも受け取る」にしているため送っています。設定はいつでも変えられます。\n");
+            .Append("同じお知らせは、").Append(service).Append(" のメッセージ（受信箱）でも確認できます。\n");
+        text.Append("このメールは、").Append(service).Append(" の通知設定で「管理者からのお知らせをメールでも受け取る」にしているため送っています。設定はいつでも変えられます。\n");
         text.Append("\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, recipientId), to, "【SEM】" + subject, text.ToString());
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, recipientId), to, "【" + service + "】" + subject, text.ToString());
     }
 }

@@ -108,10 +108,11 @@ public sealed partial class NotificationWorker
     async Task<string> SendNoticePushAsync(ApplicationDbContext db, IDataProtectionProvider? protection, NoticeDelivery row, List<AdminDevice> devices, CancellationToken ct)
     {
         var ttl = (int)Math.Clamp(row.Expires - clock.GetUtcNow().ToUnixTimeSeconds(), 0, 600);
+        var service = await ServiceName.ForMessagesAsync(db, ct);
         bool accepted = false, transient = false, notConfigured = false, permanent = false; var gone = new List<AdminDevice>();
         foreach (var device in devices)
         {
-            var content = BuildContent(protection, row.Kind, new SealedKeys(device.P256dh, device.Auth)); // 種類ごとの固定文。作れなければ null（本文なしで送る）
+            var content = BuildContent(protection, row.Kind, new SealedKeys(device.P256dh, device.Auth), service); // 種類ごとの固定文。作れなければ null（本文なしで送る）
             PushSendResult result;
             try { result = await sender.SendAsync(new PushTarget(device.Endpoint, ttl, "normal", content), ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

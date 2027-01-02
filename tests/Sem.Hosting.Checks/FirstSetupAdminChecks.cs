@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Sem.Authentication;
 using Sem.Authentication.Mail;
 using Sem.Hosting;
+using Sem.Web.Core;
 using Sem.Web.Data;
 using Sem.Web.Runtime;
 
@@ -26,6 +27,7 @@ static class FirstSetupAdminChecks
     const string Origin = "https://localhost:19884";
     const string HostHeader = "localhost:19884";
     const string DisplayName = "合成 管理者";
+    const string ServiceTitle = "合成セッション会";
     static readonly Regex CodeLine = new("^SEM_SETUP_CODE code=(?<c>[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}) generation=[0-9]+ expiresInMinutes=30$", RegexOptions.CultureInvariant);
     // ログの行は固定語だけ（コードの行を除く）。PR④で SEM_SETUP_ADMIN と SEM_SETUP_DONE の行が加わる。
     static readonly Regex Fixed = new("^(SEM_SETUP_WAITING stage=(storage|admin)|SEM_SETUP_CODE_ACCEPTED generation=[0-9]+|SEM_SETUP_CODE_INVALIDATED generation=[0-9]+ reason=(expired|attempts|session-ended)" +
@@ -133,10 +135,10 @@ static class FirstSetupAdminChecks
             return new((int)response.StatusCode, text, response.Headers.TryGetValues("Set-Cookie", out var v) ? v.ToArray() : []);
         }
 
-        public Task<Resp> Admin(string email, string name = DisplayName, string? op = null, string? cookie = null, string? csrf = null)
+        public Task<Resp> Admin(string email, string name = DisplayName, string? op = null, string? cookie = null, string? csrf = null, string service = ServiceTitle)
         {
             lock (Secrets) Secrets.Add(email.Trim().ToLowerInvariant());
-            return Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = op ?? Op(), email, displayName = name }), cookie ?? Auth, csrf ?? Csrf);
+            return Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = op ?? Op(), email, displayName = name, serviceName = service }), cookie ?? Auth, csrf ?? Csrf);
         }
         public Task<Resp> Storage() => Send(HttpMethod.Post, FirstSetupHost.StorageRoute, "{\"operationId\":\"" + Op() + "\"}", Auth, Csrf);
         public async Task<string> State() => (await Send(HttpMethod.Get, FirstSetupHost.StateRoute, cookie: Auth)).Body;
@@ -207,12 +209,13 @@ static class FirstSetupAdminChecks
 
     static ApplicationDbContext Db(Layout l) => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(ProductStorage.ConnectionString(l.Db)).Options);
 
-    sealed record Snapshot(ApplicationUser[] Users, SiteState? Site, EmailTicket[] Tickets);
+    sealed record Snapshot(ApplicationUser[] Users, SiteState? Site, EmailTicket[] Tickets, ServiceSettings? Settings, Audit[] NameAudits);
 
     static async Task<Snapshot> Read(Layout l)
     {
         await using var db = Db(l);
-        var s = new Snapshot(await db.Users.AsNoTracking().OrderBy(u => u.Id).ToArrayAsync(), await db.SiteStates.AsNoTracking().SingleOrDefaultAsync(), await db.EmailTickets.AsNoTracking().ToArrayAsync());
+        var s = new Snapshot(await db.Users.AsNoTracking().OrderBy(u => u.Id).ToArrayAsync(), await db.SiteStates.AsNoTracking().SingleOrDefaultAsync(), await db.EmailTickets.AsNoTracking().ToArrayAsync(),
+            await db.ServiceSettings.AsNoTracking().SingleOrDefaultAsync(), await db.Audits.AsNoTracking().Where(a => a.Action == "SiteSettingsUpdated").ToArrayAsync());
         SqliteConnection.ClearAllPools();
         return s;
     }
@@ -282,7 +285,7 @@ static class FirstSetupAdminChecks
         var l = await NewStageB("boundary");
         await using var r = await Start(l, stageB: true);
         var session = r.Auth.Split("; ")[0]; var csrfCookie = r.Auth.Split("; ")[1];
-        var body = JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName });
+        var body = JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName, serviceName = ServiceTitle });
         foreach (var (label, resp, status, word) in new (string, Func<Task<Resp>>, int, string)[] {
             ("限定セッションなし", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: csrfCookie, csrf: r.Csrf), 403, "session"),
             ("Cookie なし", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body), 403, "session"),
@@ -291,7 +294,8 @@ static class FirstSetupAdminChecks
             // 改変は先頭の1文字を必ず別の文字へ替える（末尾を固定文字で替えると、たまたま同じ値・同じ復号結果になって有効なまま通り、まれに落ちる）。
             ("トークン改変", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: r.Auth, csrf: (r.Csrf[0] == 'A' ? 'B' : 'A') + r.Csrf[1..]), 400, "csrf"),
             ("項目の欠落", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary") }), r.Auth, r.Csrf), 400, "input"),
-            ("未知の項目", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName, admin = "1" }), r.Auth, r.Csrf), 400, "input"),
+            ("サービス名の欠落", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName }), r.Auth, r.Csrf), 400, "input"),
+            ("未知の項目", () => r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email = Email("boundary"), displayName = DisplayName, serviceName = ServiceTitle, admin = "1" }), r.Auth, r.Csrf), 400, "input"),
             ("operationId が16進32桁でない", () => r.Admin(Email("boundary"), op: "not-hex"), 400, "input"),
             ("メールの形式", () => r.Admin("not-an-address"), 400, "invalid-input"),
             ("メールにドットの無いホスト", () => r.Admin("first-setup@localhost"), 400, "invalid-input"),
@@ -303,6 +307,10 @@ static class FirstSetupAdminChecks
         }) {
             var x = await resp();
             Check(x.Status == status && x.Body == "{\"code\":\"" + word + "\"}", "admin の境界：" + label + " は " + status + " " + word);
+        }
+        foreach (var (label, value) in new[] { ("空", "  "), ("61字", new string('名', 61)), ("制御文字", "合成\u0007サービス"), ("改行", "合成\nサービス"), ("ゼロ幅文字", "合成\u200bサービス"), ("URL", "https://example.invalid"), ("差し込みの記号", "{{service_name}}") }) {
+            var x = await r.Admin(Email("boundary"), service: value);
+            Check(x.Status == 400 && x.Body == "{\"code\":\"invalid-input\",\"field\":\"serviceName\"}", "admin の境界：サービス名が" + label + " は 400（項目名つき）");
         }
         Check((await r.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body, cookie: r.Auth, csrf: r.Csrf, https: false)).Status == 404, "admin：平文HTTPは 404");
         var wrongOrigin = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{r.Port}{FirstSetupHost.AdminRoute}") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
@@ -341,6 +349,8 @@ static class FirstSetupAdminChecks
             "次の起動でも、有効なメールのリンクがある間は通常起動（初期化待ちホストを立てない）");
         Check(s.Users.Single() is { DisplayName: DisplayName } u && u.Email == Email("mail") && u.NormalizedEmail == Email("mail").ToUpperInvariant() && s.Site!.PendingAdminId == u.Id,
             "メールは前後の空白を除き小文字へ正規化、表示名は前後の空白を除く・PendingAdminId");
+        Check(s.Settings is { Name: ServiceTitle, RowVersion: 1 } && s.NameAudits.Single() is { EntityId: "site" } a && a.ActorId == s.Users[0].Id && a.Detail?.Contains(ServiceTitle) == false,
+            "サービス名：管理者の作成と同じ処理で共通設定へ版1で保存し、監査は操作の事実だけ（名前を書かない）");
         Check((await r.Startup.PlanAfterMigrationAsync()).Path == FirstSetupPath.NotApplicable, "同じプロセスの続きの段階Bの判定は関与しない（通常起動へ渡す）");
         Check(PortFree(r.Port) && !LeaseHeld(l) && await Opens(l), "ポートと lease を手放し、製品の OpenAsync で開ける");
         Check(Lines(r.Err).All(x => !x.Contains(token, StringComparison.Ordinal)), "トークンはログへ出ない");
@@ -360,9 +370,11 @@ static class FirstSetupAdminChecks
         Check(await r.State() == "{\"stage\":\"admin\"}" && LeaseHeld(l) && !r.Task.IsCompleted, "②（admin）へ戻り、lease を持ち直して待機を続ける");
         Check((await new FirstSetupStartup(l.Product, false).PlanAfterMigrationAsync()).Path == FirstSetupPath.Waiting, "この時点で落ちても次の起動は段階B（有効なリンクが無い）");
         r.Mail.Outcome = EmailSendOutcome.Accepted;
-        var ok = await r.Admin(Email("fail"));
+        Check(s.Settings?.Name == ServiceTitle, "送信に失敗しても、決めたサービス名は残る");
+        var ok = await r.Admin(Email("fail"), service: "  別の合成サービス ");
         Check(ok.Status == 200 && ok.Body == "{\"stage\":\"mail-sent\",\"mail\":\"sent\"}" && await Proceeds(r), "再試行で送れたら通常起動へ");
         Check(AdminLines(r)[^1] == "SEM_SETUP_ADMIN result=pending mail=sent reissued=yes" && (await Read(l)).Users.Length == 1 && r.Mail.Sent.Count == 2, "再試行は同じ利用者行の再発行");
+        Check(await Read(l) is { Settings: { Name: "別の合成サービス", RowVersion: 2 }, NameAudits.Length: 2 }, "再試行でサービス名を変えたら、その名前へ更新する（前後の空白は除く）");
     }
 
     // ---- 待機の期限切れ（どの経路でも）：段階Bで再発行 --------------------------------------------------------------------------

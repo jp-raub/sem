@@ -3,7 +3,7 @@
 // push を受けたら通知を必ず1つ表示する（userVisibleOnly）。本文（暗号化はブラウザーが復号済み）が設計どおりの形のときだけ、サーバーが作った件名・本文を表示する。
 // 本文なし・JSONでない・形や長さが違う場合は、従来の固定の汎用文言を表示する（失敗で通知を出さない状態にしない）。通知のクリックでSEMを開く（URLは本文から取らず、固定の道筋だけ。管理者向けの通知は承認待ちボックス /#/admin/approvals〔本文の ref が厳密な形のときだけ、その申請のモーダルを開く /#/admin/approvals/<種類>/<Id>〕、それ以外は /）。
 // キャッシュ・fetchの横取り・バックグラウンド同期は一切しない。本文は表示にだけ使い、保存・送信しない。秘密値（endpoint・鍵）は扱わない。
-const FALLBACK = { title: 'SEM', body: 'SEMからの通知があります', tag: 'sem-push' };
+const FALLBACK = { title: 'お知らせ', body: '新しい通知があります', tag: 'sem-push' };
 const ADMIN_TAG = 'sem-push-admin'; // 管理者向けの通知（承認の依頼）のtag。クリック先の選択にだけ使う（URLは本文から取らない）
 const ADMIN_REF = /^(deletion|recovery|invitation|selfRelease|partException)\/[A-Za-z0-9:-]{1,64}$/; // 本文の ref の形。承認待ちボックスの申請を指す固定の形だけ（URLは受け取らない）
 const MAX_TITLE = 40, MAX_BODY = 120; // 文字数（コードポイント）。サーバー側の固定文はこの範囲に収める

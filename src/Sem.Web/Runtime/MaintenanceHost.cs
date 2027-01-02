@@ -27,7 +27,7 @@ internal static class MaintenanceHost
 
     /// <summary>汎用メンテナンス画面（固定文。状態・理由・未適用の名前・パス・例外本文を出さない）。採用mockに無い画面なので wwwroot ではなくここに置く。</summary>
     public const string Page = """
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>メンテナンス中 — SEM</title>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>メンテナンス中</title>
 <style>body{font:16px/1.7 system-ui,sans-serif;margin:0;background:#f4f7f3;color:#193a34}main{max-width:36rem;margin:3rem auto;padding:1rem}section{padding:1.5rem;background:#fff;border:1px solid #cad9d2;border-radius:12px}h1{font-size:1.5rem;margin:0 0 .5rem}p{margin:0;overflow-wrap:anywhere}@media(prefers-color-scheme:dark){body{background:#13221e;color:#e4ede8}section{background:#20322a;border-color:#3a554a}}</style></head>
 <body><main><section><h1>メンテナンス中です</h1><p>しばらくお待ちください。時間をおいて再読み込みしてください。</p></section></main></body></html>
 """;

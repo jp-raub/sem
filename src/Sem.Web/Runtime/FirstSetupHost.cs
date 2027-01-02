@@ -33,7 +33,7 @@ namespace Sem.Web.Runtime;
 /// <item><c>POST /api/first-setup/storage</c>：セッション必須（<see cref="SessionPost"/>）。<c>{"operationId":"&lt;32桁の16進&gt;"}</c>。段階Aだけ。
 /// 成功 200 <c>{"stage":…}</c>（段階Bの段階語。上の <c>state</c> と同じ）、確定前の失敗 500 <c>{"stage":"failed","step":…,"retryLeft":n}</c>、停止 500 <c>{"stage":"stopped"}</c>、
 /// 409 <c>busy</c>（作成中・CLIが実行中）／<c>state</c>（段階Aでない）／拒否語（<c>database-present</c> など。この場合は初期化待ちを終えて次の起動判定へ進む）。</item>
-/// <item><c>POST /api/first-setup/admin</c>：セッション必須。<c>{"operationId":…,"email":…,"displayName":…}</c>。段階Bだけ。③が必要な配置で未確認なら 409 <c>mail-required</c>。
+/// <item><c>POST /api/first-setup/admin</c>：セッション必須。<c>{"operationId":…,"email":…,"displayName":…,"serviceName":…}</c>。段階Bだけ。サービス名は共通設定と同じ規則で、外れたら 400 <c>invalid-input</c>＋<c>field</c>。作成と同じトランザクションで保存する。③が必要な配置で未確認なら 409 <c>mail-required</c>。
 /// 成功は 200 <c>{"stage":"mail-sent","mail":"sent"}</c>で、応答を返し終えたらこのホストを止めて同じプロセスで通常起動へ移る（<c>SEM_SETUP_DONE</c>）。400 <c>invalid-input</c>（形式・長さ）、502 <c>mail-failed</c>（作成したが送れない。
 /// そのリンクは無効にし、再試行は再発行）、409 <c>busy</c>／<c>state</c>／拒否語（<c>pending-exists</c>・<c>email-in-use</c>・<c>already-initialized</c>・<c>admin-exists</c> など）、500 <c>failed</c>。</item>
 /// <item><c>POST /api/first-setup/mail</c>（本文上限 8KiB）・<c>POST /api/first-setup/mail/verify</c>：セッション必須。③のメール設定の保存・確認メールの送信と受信確認
@@ -257,13 +257,18 @@ internal static class FirstSetupHost
             c.Response.StatusCode = reply.Status;
             await c.Response.WriteAsJsonAsync(reply.Body);
         }));
-        // 初期管理者の作成（PR④。設計 3.2④・3.4・5章）：段階B（段階Aで作成した後を含む）だけ。入力はメールアドレスと表示名だけ（setup-privileged と同じ検証）。
+        // 初期管理者の作成（PR④。設計 3.2④・3.4・5章）：段階B（段階Aで作成した後を含む）だけ。入力はサービス名と、メールアドレス・表示名（setup-privileged と同じ検証）。
         // 応答は固定語だけで、入力の値を返さない。成功したら同じプロセスで通常起動へ移る。
         app.MapPost(AdminRoute, Guard(async c => {
-            if (await sessionPost(c, ["operationId", "email", "displayName"]) is not { } values) return;
+            if (await sessionPost(c, ["operationId", "email", "displayName", "serviceName"]) is not { } values) return;
             if (!Hex32.IsMatch(values["operationId"])) { await Code(c, StatusCodes.Status400BadRequest, "input"); return; }
             if (!FirstSetupStartup.ValidAdminInput(values["email"], values["displayName"])) { await Code(c, StatusCodes.Status400BadRequest, "invalid-input"); return; }
-            var reply = await storage.StartAdminAsync(values["operationId"], values["email"], values["displayName"]).WaitAsync(c.RequestAborted);
+            if (ServiceNameRules.Normalize(values["serviceName"]) is not { } serviceName) {
+                c.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await c.Response.WriteAsJsonAsync(new { code = "invalid-input", field = "serviceName" });
+                return;
+            }
+            var reply = await storage.StartAdminAsync(values["operationId"], values["email"], values["displayName"], serviceName).WaitAsync(c.RequestAborted);
             c.Response.StatusCode = reply.Status;
             await c.Response.WriteAsJsonAsync(reply.Body);
         }));

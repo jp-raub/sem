@@ -141,18 +141,20 @@ app.MapGet("/api/version",(HttpContext c)=>Probe(c,out var p)?Results.Json(info.
 app.MapGet("/health/live",()=>Results.Json(new {status="live"}));
 app.MapGet("/health/ready",(HttpContext c)=>!Probe(c,out var p)?Results.BadRequest():ready?Results.Json(new {status="mock-ui-ready",probe=p}):Results.StatusCode(503));
 string Footer() => "<footer class=\"sem-runtime-footer\" style=\"text-align:center;padding:24px;overflow-wrap:anywhere\"><a href=\"/about\">SEM 稼働版："+WebUtility.HtmlEncode(info.Display)+"</a></footer>";
-string Index() {
+// サービス名（実認証モード）：ログイン前の画面でも出す公開の値。決めていなければ null＝固定mockの既定のまま。
+async Task<string?> SiteName(HttpContext c) => product is null ? null : await ServiceName.TryFindAsync(c.RequestServices.GetRequiredService<ApplicationDbContext>(), c.RequestAborted);
+string Index(string? name) {
     var html = File.ReadAllText(Path.Combine(root, "index.html"));
     if (product is not null) {
         html = Regex.Replace(html, "<script\\b[^>]*>.*?</script>", "", RegexOptions.Singleline | RegexOptions.IgnoreCase);
         html = Regex.Replace(html, "<div class=\"demo-bar\">.*?</div>", "", RegexOptions.Singleline);
         html = html.Replace("</body>", "<script src=\"/assets/admin-users-view.js\"></script><script src=\"/assets/datetime-picker.js\"></script><script src=\"/assets/event-preset-view.js\"></script><script src=\"/assets/checkin-item-view.js\"></script><script src=\"/assets/invitation-administration-view.js\"></script><script src=\"/assets/notification-view.js\"></script><script src=\"/assets/invitation-view.js\"></script><script src=\"/assets/message-view.js\"></script><script src=\"/assets/appearance-view.js\"></script><script src=\"/assets/account-view.js\"></script><script src=\"/assets/profile-view.js\"></script><script src=\"/assets/event-view.js\"></script><script src=\"/assets/registration-view.js\"></script><script src=\"/assets/recovery-view.js\"></script><script src=\"/assets/setup-view.js\"></script><script src=\"/assets/mail-settings-view.js\"></script><script src=\"/assets/mail-template-view.js\"></script><script src=\"/assets/authentication.js\"></script></body>");
-        html = html.Replace("Session Room — UI Mock", "Session Room");
+        html = ServiceName.Brand(html, name);
     }
     return html.Replace("</body>", Footer() + "</body>");
 }
-app.MapGet("/",()=> !ready?Results.StatusCode(503):Results.Content(Index(),"text/html; charset=utf-8"));
-app.MapGet("/index.html",()=> !ready?Results.StatusCode(503):Results.Content(Index(),"text/html; charset=utf-8"));
+app.MapGet("/",async (HttpContext c)=> !ready?Results.StatusCode(503):Results.Content(Index(await SiteName(c)),"text/html; charset=utf-8"));
+app.MapGet("/index.html",async (HttpContext c)=> !ready?Results.StatusCode(503):Results.Content(Index(await SiteName(c)),"text/html; charset=utf-8"));
 app.MapGet("/about",()=>Results.Content(("""
 <!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>このアプリについて — SEM</title>
 <style>body{font:16px/1.7 system-ui,sans-serif;margin:0;background:#f4f7f3;color:#193a34}main{max-width:48rem;margin:2rem auto;padding:1rem}section{padding:1.25rem;background:#fff;border:1px solid #cad9d2;border-radius:12px}h1{font-size:1.8rem}h2{font-size:1.3rem}a{color:#176859}dd{margin:0 0 1rem;overflow-wrap:anywhere}dt{font-weight:bold}@media(prefers-color-scheme:dark){body{background:#13221e;color:#e4ede8}section{background:#20322a}a{color:#a3d8c9}}</style></head><body><main><h1>このアプリについて</h1><section><h2>応答しているアプリの稼働版</h2>

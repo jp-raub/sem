@@ -110,8 +110,11 @@ button[disabled]{opacity:.55;cursor:not-allowed}
 </div>
 
 <div data-panel="admin" hidden>
-<h2 tabindex="-1">最初の管理者を登録します</h2>
+<h2 tabindex="-1">サービス名と最初の管理者を登録します</h2>
 <form id="fs-admin-form" novalidate>
+<label for="fs-service">サービス名</label>
+<input id="fs-service" name="serviceName" type="text" autocomplete="off" maxlength="60" aria-describedby="fs-service-hint fs-error" required>
+<p id="fs-service-hint" class="hint">画面の見出しや、参加者に届くメール・通知に表示する、あなたのサービスの名前です（60文字以内）。あとから「サービス管理」の共通設定で変えられます。</p>
 <label for="fs-email">メールアドレス</label>
 <input id="fs-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="fs-admin-hint fs-error" required>
 <label for="fs-name">表示名</label>

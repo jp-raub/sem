@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
 using Sem.Web.Core;
+using Sem.Hosting;
 using Sem.Web.Data;
 using Sem.Web.Runtime.PushDelivery;
 namespace Sem.Web.Runtime;
@@ -113,7 +114,7 @@ public sealed class MailTemplateInputException(string code) : Exception(code) { 
 public sealed record MailTemplateSaveInput(string OperationId, long ExpectedVersion, string Subject, string Body);
 public sealed record MailTemplateResetInput(string OperationId, long ExpectedVersion);
 public sealed record MailTemplateReauthInput(string OperationId, long ExpectedVersion, string ContentHash);
-public sealed record MailTemplateCommonInput(string OperationId, long ExpectedVersion, string ServiceName, string Signature);
+public sealed record MailTemplateCommonInput(string OperationId, long ExpectedVersion, string Signature);
 
 /// <summary>1種類の現在の文面（行なし・NULLは既定）。<c>Valid</c>＝保存済みの文面が今のカタログで検証を通るか。</summary>
 public sealed record MailTemplateKindView(MailTemplateDefinition Definition, bool Customized, long Version, long? UpdatedAt, bool Valid, string Subject, string Body);
@@ -127,30 +128,16 @@ public sealed record MailTemplateResult<T>(EventAdminStatus Status, T? View = de
 /// </summary>
 public static class MailTemplateEditRules
 {
-    public const int ServiceNameMax = 30, SignatureMax = 200;
+    public const int SignatureMax = 200;
     public const string UrlError = "url-not-allowed";
     static readonly string[] SaveFields = ["operationId", "expectedVersion", "subject", "body"], ResetFields = ["operationId", "expectedVersion"],
-        CommonFields = ["operationId", "expectedVersion", "serviceName", "signature"],
+        CommonFields = ["operationId", "expectedVersion", "signature"],
         SaveWithCredentialFields = ["operationId", "expectedVersion", "subject", "body", "credential"], ReauthFields = ["operationId", "expectedVersion", "contentHash"];
 
     // http(s)／ftp／file／javascript／vbscript／data／mailto／blob の「名前:」、"://" を含む形、"www."、パスつきのホスト名（example.com/…）。大文字小文字・全角・ゼロ幅文字・空白の挿入は正規化して見る。
-    static readonly Regex Scheme = new(@"(?<![a-z0-9])(https?|ftps?|sftp|file|javascript|vbscript|data|mailto|blob)\s*:", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    static readonly Regex Www = new(@"(?<![a-z0-9])www\s*\.", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    static readonly Regex HostPath = new(@"(?<![a-z0-9@._-])[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,}/", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>URL（リンクになり得る記述）を含むか。</summary>
-    public static bool ContainsUrl(string text)
-    {
-        var sb = new StringBuilder(text.Length);
-        foreach (var c in text.Normalize(NormalizationForm.FormKC))
-        {
-            var category = char.GetUnicodeCategory(c);
-            if (category is UnicodeCategory.Format or UnicodeCategory.Control && c is not ('\n' or '\r' or '\t')) continue; // ゼロ幅文字などの挿入で回避させない
-            sb.Append(char.ToLowerInvariant(c));
-        }
-        var s = sb.ToString();
-        return s.Contains("://", StringComparison.Ordinal) || Scheme.IsMatch(s) || Www.IsMatch(s) || HostPath.IsMatch(s);
-    }
+    public static bool ContainsUrl(string text) => ServiceNameRules.ContainsUrl(text);
 
     /// <summary>テンプレートの検査（原因コードの配列。空＝保存できる）。<paramref name="body"/> は LF 正規化済みであること。</summary>
     public static IReadOnlyList<string> CheckTemplate(string kindId, string subject, string body)
@@ -243,13 +230,11 @@ public static class MailTemplateEditRules
     {
         var p = Properties(root, CommonFields);
         var (op, expected) = Header(p);
-        var name = Text(p, "serviceName", "serviceName").Trim();
         var signature = NormalizeLf(Text(p, "signature", "signature"));
         // 送信側（MailTemplateCommon.From）の規則と同じ：外れた値は送信時に既定へ戻されるため、保存の時点で拒否する。
-        if (name.Length is 0 or > ServiceNameMax || !SiteSettingsEditRules.Clean(name) || name.Contains("{{", StringComparison.Ordinal) || name.Contains("}}", StringComparison.Ordinal) || ContainsUrl(name)) throw new MailTemplateInputException("serviceName");
         if (signature.Length > SignatureMax || signature.Any(c => (char.IsControl(c) && c != '\n') || c is '\u2028' or '\u2029') || signature.Contains("{{", StringComparison.Ordinal) || signature.Contains("}}", StringComparison.Ordinal) || ContainsUrl(signature))
             throw new MailTemplateInputException("signature");
-        return new(op, expected, name, signature);
+        return new(op, expected, signature);
     }
 }
 
@@ -294,8 +279,9 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
 
     async Task<MailTemplateCommonView> CommonViewAsync(CancellationToken ct)
     {
-        var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.ServiceName, x.Signature, x.Version, x.UpdatedAt }).SingleOrDefaultAsync(ct);
-        return row is null ? new("SEM", "", 0, null) : new(row.ServiceName, row.Signature, row.Version, row.UpdatedAt);
+        var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Signature, x.Version, x.UpdatedAt }).SingleOrDefaultAsync(ct);
+        var service = (await MailTemplateStore.CommonAsync(db, ct)).ServiceName; // 送信側と同じ読み方（表示だけ。変更は共通設定）
+        return row is null ? new(service, "", 0, null) : new(service, row.Signature, row.Version, row.UpdatedAt);
     }
 
     async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> body, T failed, CancellationToken ct)
@@ -432,29 +418,29 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
             }, ct);
 
     public Task<MailTemplateResult<MailTemplateCommonView>> SaveCommonAsync(AccountPasskeySession s, MailTemplateCommonInput input, CancellationToken ct)
-        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common", input.ExpectedVersion, input.ServiceName, input.Signature }), () => CommonViewAsync(ct),
+        => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common", input.ExpectedVersion, input.Signature }), () => CommonViewAsync(ct),
             async key =>
             {
-                var curRow = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.ServiceName, x.Signature }).SingleOrDefaultAsync(ct);
+                var curRow = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.Signature }).SingleOrDefaultAsync(ct);
                 var cur = curRow is null ? (long?)null : curRow.Version;
                 if ((cur ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", cur ?? 0);
                 var now = clock.GetUtcNow().ToUnixTimeSeconds();
                 var writes = 1;
                 if (cur is null)
                 {
-                    db.MailTemplateSettings.Add(new MailTemplateSettings { Id = 1, ServiceName = input.ServiceName, Signature = input.Signature, Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
+                    db.MailTemplateSettings.Add(new MailTemplateSettings { Id = 1, Signature = input.Signature, Version = 1, UpdatedAt = now, UpdatedBy = s.UserId });
                     writes++;
                 }
                 else
                 {
-                    var expected = input.ExpectedVersion; var next = expected + 1; var name = input.ServiceName; var signature = input.Signature; var user = s.UserId;
+                    var expected = input.ExpectedVersion; var next = expected + 1; var signature = input.Signature; var user = s.UserId;
                     var changed = await db.MailTemplateSettings.Where(x => x.Id == 1 && x.Version == expected)
-                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.ServiceName, name).SetProperty(x => x.Signature, signature).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.Signature, signature).SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
                     if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
                 }
-                var detail = "共通項目／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／サービス名 " + input.ServiceName.Length + "字・署名 " + input.Signature.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.ServiceName, input.Signature }));
-                var beforeState = curRow is null ? null : AuditState.Build(("サービス名", curRow.ServiceName), ("署名", curRow.Signature));
-                var afterState = AuditState.Build(("サービス名", input.ServiceName), ("署名", input.Signature));
+                var detail = "共通項目／版 " + (cur ?? 0) + "→" + (input.ExpectedVersion + 1) + "／署名 " + input.Signature.Length + "字／内容 " + Short(JsonSerializer.Serialize(new[] { input.Signature }));
+                var beforeState = curRow is null ? null : AuditState.Build(("署名", curRow.Signature));
+                var afterState = AuditState.Build(("署名", input.Signature));
                 db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonUpdatedAction, EntityId = CommonEntity, Detail = detail, At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != writes) throw new Abort(EventAdminStatus.Failed);
             }, ct);
@@ -463,16 +449,16 @@ public sealed class MailTemplateEditService(ApplicationDbContext db, TimeProvide
         => TxAsync(s, input.OperationId, JsonSerializer.Serialize(new object[] { "common-reset", input.ExpectedVersion }), () => CommonViewAsync(ct),
             async key =>
             {
-                var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.ServiceName, x.Signature }).SingleOrDefaultAsync(ct);
+                var row = await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Version, x.Signature }).SingleOrDefaultAsync(ct);
                 if ((row?.Version ?? 0) != input.ExpectedVersion) throw new Abort(EventAdminStatus.Conflict, "version", row?.Version ?? 0);
-                if (row is null || row.ServiceName == "SEM" && row.Signature.Length == 0) return; // 変化が無い：何も書かず監査もしない
+                if (row is null || row.Signature.Length == 0) return; // 変化が無い：何も書かず監査もしない
                 var now = clock.GetUtcNow().ToUnixTimeSeconds();
                 var expected = input.ExpectedVersion; var next = expected + 1; var user = s.UserId;
                 var changed = await db.MailTemplateSettings.Where(x => x.Id == 1 && x.Version == expected)
-                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.ServiceName, "SEM").SetProperty(x => x.Signature, "").SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.Signature, "").SetProperty(x => x.Version, next).SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UpdatedBy, user), ct);
                 if (changed != 1) throw new Abort(EventAdminStatus.Conflict, "version", await db.MailTemplateSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.Version).SingleOrDefaultAsync(ct));
-                var beforeState = AuditState.Build(("サービス名", row.ServiceName), ("署名", row.Signature));
-                var afterState = AuditState.Build(("サービス名", "SEM"), ("署名", ""));
+                var beforeState = AuditState.Build(("署名", row.Signature));
+                var afterState = AuditState.Build(("署名", ""));
                 db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = CommonResetAction, EntityId = CommonEntity, Detail = "共通項目／版 " + expected + "→" + next + "／既定に戻した", At = now, BeforeState = beforeState, AfterState = afterState });
                 if (await db.SaveChangesAsync(ct) != 1) throw new Abort(EventAdminStatus.Failed);
             }, ct);

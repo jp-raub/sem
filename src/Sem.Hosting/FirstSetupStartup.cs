@@ -143,12 +143,13 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
     /// </list>
     /// 結果・ログ・例外にメールアドレス・表示名・トークン・パス・例外本文を出さない。
     /// </summary>
-    public async Task<FirstSetupAdminResult> CreateAdminAsync(string email, string displayName, TextWriter log, CancellationToken ct = default, SetupMailActivation? mail = null)
+    public async Task<FirstSetupAdminResult> CreateAdminAsync(string email, string displayName, TextWriter log, CancellationToken ct = default, SetupMailActivation? mail = null, string? serviceName = null)
     {
         if (!OperatingSystem.IsLinux() || webDisabled) return new(FirstSetupAdminOutcome.Rejected, "unsupported-platform");
         email = email.Trim(); displayName = displayName.Trim();
         if (!ValidAdminInput(email, displayName)) return new(FirstSetupAdminOutcome.Rejected, "invalid-input");
         email = email.ToLowerInvariant();
+        if (serviceName is not null && (serviceName = ServiceNameRules.Normalize(serviceName)) is null) return new(FirstSetupAdminOutcome.Rejected, "invalid-input");
         try {
             if (AfterLeaseReleased is { } hook) await hook();
             if (mail is null && MailStepRequired()) return new(FirstSetupAdminOutcome.Rejected, "mail-required");
@@ -163,9 +164,9 @@ public sealed class FirstSetupStartup(ProductSettings product, bool webDisabled,
                 await using (var provider = services.BuildServiceProvider()) {
                     await using var scope = provider.CreateAsyncScope();
                     var op = new PrivilegedSetupOperator(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), Clock, new PrivilegedSetupOptions());
-                    issued = await op.IssueAsync(email, displayName, false, ct, terminal: false, web: true, mail);
+                    issued = await op.IssueAsync(email, displayName, false, ct, terminal: false, web: true, mail, serviceName);
                     // 待機中（落ちた後の再開・期限切れ・送信失敗の後）：再発行として同じ行を更新する。Web 発行以外の有効なリンク・グラントがあれば拒否のまま。
-                    if (issued.Result == PrivilegedSetupIssueResult.PendingExists) issued = await op.IssueAsync(email, displayName, true, ct, terminal: false, web: true, mail);
+                    if (issued.Result == PrivilegedSetupIssueResult.PendingExists) issued = await op.IssueAsync(email, displayName, true, ct, terminal: false, web: true, mail, serviceName);
                 }
                 var reason = issued.Result switch {
                     PrivilegedSetupIssueResult.AlreadyInitialized => "already-initialized",

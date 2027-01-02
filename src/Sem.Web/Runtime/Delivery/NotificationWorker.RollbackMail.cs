@@ -106,7 +106,7 @@ public sealed partial class NotificationWorker
         // Q36=A：ロールバックの知らせは、結果としてイベントが一般の参加者に見えなくなる場合（公開前へ戻す等）も影響を受けた人へ送る。表示権限（IsVisible）は見ない（イベントが無ければ送らない）。
         // イベント名は EventRollbackMailComposer が CleanTitle（制御文字除去・40字）で整える。
         if (ev is null) return (Cancelled, "NotVisible", null);
-        try { return (null, "Send", EventRollbackMailComposer.Compose(row.Id, user.Email, ev.Title, row.ChangedAt)); }
+        try { return (null, "Send", EventRollbackMailComposer.Compose(row.Id, user.Email, ev.Title, row.ChangedAt, await ServiceName.ForMessagesAsync(db, ct))); }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

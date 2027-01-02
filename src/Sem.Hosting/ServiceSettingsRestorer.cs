@@ -40,7 +40,7 @@ public static class ServiceSettingsRestorer
     public static readonly (string Table, string Label)[] Labels = [
         ("ServiceSettings", "共通設定（サービス名・説明・保持日数・ダイジェスト時刻）"), ("ThemeCatalogEntries", "サイトのテーマ設定（追加した配色）"), ("SiteThemePreferences", "サイトのテーマ設定（サイトの既定）"),
         ("ProfileQuestions", "プロフィール設問"), ("PartPresets", "イベントプリセット設定（演奏パート）"), ("EventPresetSections", "イベントプリセット設定（イベントの雛形）"), ("CheckinItemPresets", "イベントプリセット設定（チェックイン項目）"),
-        ("MailTemplates", "メール文面"), ("MailTemplateSettings", "メール文面（サービス名・署名）"), ("BackupSchedules", "バックアップの実行時刻")];
+        ("MailTemplates", "メール文面"), ("MailTemplateSettings", "メール文面（署名）"), ("BackupSchedules", "バックアップの実行時刻")];
 
     /// <summary>戻さないもの（画面で明示する）。</summary>
     /// <summary>実行の確認として、利用者が入力する語（ボタンの押下だけでは実行しない）。</summary>

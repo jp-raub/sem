@@ -57,12 +57,12 @@ public static class RegistrationMailComposer
     {
         if (p.Extra is { Length: > 0 }) return BusinessMailComposer.ComposeMixed(itemId, p, RegistrationMailItems.Line(kind), template, common); // 種類の違う通知を1通にまとめたもの
         var (id, values) = MailTemplateValues.ForItem(kind, p);
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(itemId, kind, p); return (l.Subject, l.TextBody); }, common);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(itemId, kind, p, common?.ServiceName ?? ServiceName.Default); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, subject, body);
     }
 
     /// <summary>現行の直書き文面（退避先・既定文面の同一出力の基準）。</summary>
-    public static OutgoingEmail ComposeLegacy(string itemId, string kind, BusinessMailOutbox.Payload p)
+    public static OutgoingEmail ComposeLegacy(string itemId, string kind, BusinessMailOutbox.Payload p, string service = ServiceName.Default)
     {
         var (subject, did) = kind switch
         {
@@ -73,14 +73,14 @@ public static class RegistrationMailComposer
             _ => throw new ArgumentException("kind")
         };
         var body = new System.Text.StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n").Append(did).Append("\n\nイベント：").Append(p.Title).Append('\n');
+        body.Append(service).Append(" です。\n\n").Append(did).Append("\n\nイベント：").Append(p.Title).Append('\n');
         if (EventListReader.Instant(p.At) is { } at)
         {
             var jst = at.ToOffset(TimeSpan.FromHours(9));
             body.Append("開催日時：").Append(jst.ToString("yyyy年M月d日", System.Globalization.CultureInfo.InvariantCulture)).Append('（').Append("日月火水木金土"[(int)jst.DayOfWeek]).Append('）')
                 .Append(jst.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)).Append("（日本時間）\n");
         }
-        body.Append("\n現在の状況は SEM のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, $"【SEM】{subject}：{p.Title}", body.ToString());
+        body.Append("\n現在の状況は ").Append(service).Append(" のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
+        return new OutgoingEmail(SemMessageId.For(BusinessMailComposer.MessagePurpose, itemId), p.To, $"【{service}】{subject}：{p.Title}", body.ToString());
     }
 }

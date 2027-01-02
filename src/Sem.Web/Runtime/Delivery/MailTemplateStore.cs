@@ -1,23 +1,23 @@
 using Microsoft.EntityFrameworkCore;
 using Sem.Web.Data;
+using Sem.Hosting;
 namespace Sem.Web.Runtime.PushDelivery;
 
 /// <summary>
 /// メール文面の共通項目（サービス名・署名）。送信側が <see cref="MailTemplateStore"/> から読み、全文面の <c>{{service_name}}</c>・<c>{{signature}}</c> へ差し込む。
-/// 既定（行なし・読めない・壊れた値）は <see cref="Default"/>（サービス名 SEM・署名なし）で、出力は現行と1文字も変わらない。
+/// 既定（行なし・読めない・壊れた値）は <see cref="Default"/>（サービス名 SEM・署名なし）。サービス名はサービス設定（<see cref="ServiceName"/>）の1か所から読み、メールだけの別名は持たない（<c>MailTemplateSettings.ServiceName</c> の列は使わない）。
 /// </summary>
 public sealed record MailTemplateCommon(string ServiceName, string Signature)
 {
-    public static readonly MailTemplateCommon Default = new("SEM", "");
+    public static readonly MailTemplateCommon Default = new(Runtime.ServiceName.Default, "");
 
     /// <summary>署名ブロックの値。空なら空文字、あれば前後に改行を足す（空行を増やさない）。</summary>
     public string SignatureBlock => Signature.Length == 0 ? "" : "\n" + Signature + "\n";
 
-    /// <summary>保存された値を、送信に使える形へ直す。サービス名が空・31字以上・制御文字／行区切りを含む、署名が201字以上・改行以外の制御文字・<c>{{</c>・<c>}}</c> を含むときは、その項目だけ既定へ戻す（壊れた値を差し込まない）。</summary>
+    /// <summary>保存された値を、送信に使える形へ直す。サービス名が規則（<see cref="ServiceNameRules"/>）を外れる、署名が201字以上・改行以外の制御文字・<c>{{</c>・<c>}}</c> を含むときは、その項目だけ既定へ戻す（壊れた値を差し込まない）。</summary>
     public static MailTemplateCommon From(string? serviceName, string? signature)
     {
-        var name = (serviceName ?? "").Trim();
-        if (name.Length is 0 or > 30 || name.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) name = Default.ServiceName;
+        var name = ServiceNameRules.Normalize(serviceName) ?? Default.ServiceName;
         var sig = (signature ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
         if (sig.Length > 200 || sig.Any(c => (char.IsControl(c) && c != '\n') || c is '\u2028' or '\u2029') || sig.Contains("{{", StringComparison.Ordinal) || sig.Contains("}}", StringComparison.Ordinal)) sig = Default.Signature;
         return new MailTemplateCommon(name, sig);
@@ -54,8 +54,8 @@ public static class MailTemplateStore
     {
         try
         {
-            var row = await db.MailTemplateSettings.AsNoTracking().Where(s => s.Id == 1).Select(s => new { s.ServiceName, s.Signature }).SingleOrDefaultAsync(ct);
-            return row is null ? MailTemplateCommon.Default : MailTemplateCommon.From(row.ServiceName, row.Signature);
+            var row = await db.MailTemplateSettings.AsNoTracking().Where(s => s.Id == 1).Select(s => new { s.Signature }).SingleOrDefaultAsync(ct);
+            return MailTemplateCommon.From(await Runtime.ServiceName.FindAsync(db, ct), row?.Signature);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {

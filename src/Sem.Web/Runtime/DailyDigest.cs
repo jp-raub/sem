@@ -121,20 +121,20 @@ public static class DailyDigestComposer
     public static OutgoingEmail Compose(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines, MailTemplateOverride? template = null, MailTemplateCommon? common = null, bool global = false)
     {
         var (id, values) = MailTemplateValues.ForDigest(day, lines.Select(l => (l.Title, l.Registered, l.Released)).ToList(), global);
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(mailId, day, to, lines); return (l.Subject, l.TextBody); }, common);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(mailId, day, to, lines, common?.ServiceName ?? ServiceName.Default); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, mailId), to, subject, body);
     }
 
     /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
-    public static OutgoingEmail ComposeLegacy(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines)
+    public static OutgoingEmail ComposeLegacy(string mailId, string day, string to, IReadOnlyList<DailyDigestPlanner.Line> lines, string service = ServiceName.Default)
     {
         var date = DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         var label = date.ToString("yyyy年M月d日", CultureInfo.InvariantCulture) + "（" + "日月火水木金土"[(int)date.DayOfWeek] + "）";
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n").Append(label).Append("（日本時間）に確定した演奏登録・解除の件数です。成功した操作だけを数えています。\n\n");
+        body.Append(service).Append(" です。\n\n").Append(label).Append("（日本時間）に確定した演奏登録・解除の件数です。成功した操作だけを数えています。\n\n");
         foreach (var l in lines) body.Append("■ ").Append(l.Title).Append("\n  登録 ").Append(l.Registered).Append("件・解除 ").Append(l.Released).Append("件\n");
         body.Append("\n合計：登録 ").Append(lines.Sum(l => l.Registered)).Append("件・解除 ").Append(lines.Sum(l => l.Released)).Append("件\n")
-            .Append("\n詳しくは SEM のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, mailId), to, $"【SEM】日次ダイジェスト：{date.ToString("M月d日", CultureInfo.InvariantCulture)}の演奏登録・解除", body.ToString());
+            .Append("\n詳しくは ").Append(service).Append(" のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, mailId), to, $"【{service}】日次ダイジェスト：{date.ToString("M月d日", CultureInfo.InvariantCulture)}の演奏登録・解除", body.ToString());
     }
 }

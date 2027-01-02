@@ -6,7 +6,7 @@ using Sem.Authentication;
 namespace Sem.Web.Runtime;
 
 /// <summary>
-/// サイト設定（サイト名・説明）のAPI（WP22 PR③。UIは未接続）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。
+/// サイト設定（サービス名・説明）のAPI（WP22 PR③。UIは未接続）。実認証モード（<c>MapSemEventCreation</c> 経由）だけに登録され、demoには存在しない。
 /// 編集用の読取（<c>GET /api/ui/site-settings/editor</c>）と保存（<c>POST /api/ui/site-settings</c>）は全体管理者だけ（一般・担当管理者は403。資源がイベントでないため404統一は対象外）。
 /// 公開用の読取（<c>GET /api/ui/site</c>）は通常の認証済みセッションなら誰でも（名前・説明のみ。未認証は401）。
 /// 権限は入力検査（400）より先に確認する。応答へ入力値を出さない。

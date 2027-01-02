@@ -26,8 +26,8 @@ static class MailTemplateEditChecks
     static Dictionary<string, object?> Save(long expected, string subject, string body, string? op = null) =>
         new() { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["expectedVersion"] = expected, ["subject"] = subject, ["body"] = body };
     static Dictionary<string, object?> Reset(long expected, string? op = null) => new() { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["expectedVersion"] = expected };
-    static Dictionary<string, object?> Com(long expected, string name, string signature, string? op = null) =>
-        new() { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["expectedVersion"] = expected, ["serviceName"] = name, ["signature"] = signature };
+    static Dictionary<string, object?> Com(long expected, string signature, string? op = null) =>
+        new() { ["operationId"] = op ?? Guid.NewGuid().ToString(), ["expectedVersion"] = expected, ["signature"] = signature };
 
     public static async Task RunAsync()
     {
@@ -56,7 +56,7 @@ static class MailTemplateEditChecks
 
         // ---- 認可：権限なしは何も書かず、入力検査の結果（400）も返さない ----------------------------------------------------------------
         var snapshot = await RoleChecks.All(h);
-        Check((await anon.Get(Root)).Code == 401 && (await anon.Get(Url(Kind))).Code == 401 && (await anon.Post(Url(Kind), Save(0, Subject, BodyText))).Code == 401 && (await anon.Post(Common, Com(0, "名", ""))).Code == 401, "未認証は401");
+        Check((await anon.Get(Root)).Code == 401 && (await anon.Get(Url(Kind))).Code == 401 && (await anon.Post(Url(Kind), Save(0, Subject, BodyText))).Code == 401 && (await anon.Post(Common, Com(0, ""))).Code == 401, "未認証は401");
         foreach (var scheme in new[] { "enrollment", "recovery", "setup" })
         {
             var limited = h.NewClient();
@@ -68,7 +68,7 @@ static class MailTemplateEditChecks
         {
             Check((await c.Get(Root)).Code == 403 && (await c.Get(Url(Kind))).Code == 403 && (await c.Get(Url("unknown.kind"))).Code == 403, $"{who}は読取が403（種類IDの存否も教えない）");
             Check((await c.Post(Url(Kind), Save(0, Subject, BodyText))).Code == 403 && (await c.Post(Url(Kind), new { bad = 1 })).Code == 403 && (await c.Send(HttpMethod.Post, Url(Kind), "{}")).Code == 403
-                && (await c.Post(Url(Kind) + "/reset", Reset(0))).Code == 403 && (await c.Post(Common, Com(0, "名", ""))).Code == 403 && (await c.Post(Url("unknown.kind"), Save(0, Subject, BodyText))).Code == 403, $"{who}は保存・既定へ戻す・共通項目が403（壊れた本文・未知の種類でも400／404にしない）");
+                && (await c.Post(Url(Kind) + "/reset", Reset(0))).Code == 403 && (await c.Post(Common, Com(0, ""))).Code == 403 && (await c.Post(Url("unknown.kind"), Save(0, Subject, BodyText))).Code == 403, $"{who}は保存・既定へ戻す・共通項目が403（壊れた本文・未知の種類でも400／404にしない）");
         }
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "認可の拒否では何も書かない");
 
@@ -197,24 +197,25 @@ static class MailTemplateEditChecks
         snapshot = await RoleChecks.All(h);
         var badCommon = new (string Label, Resp R, string Expect)[]
         {
-            ("サービス名が空", await ca.Post(Common, Com(0, "  ", "")), "serviceName"), ("サービス名31字", await ca.Post(Common, Com(0, new string('あ', 31), "")), "serviceName"),
-            ("サービス名に改行", await ca.Post(Common, Com(0, "名\n前", "")), "serviceName"), ("サービス名に {{", await ca.Post(Common, Com(0, "名{{x}}", "")), "serviceName"),
-            ("サービス名にURL", await ca.Post(Common, Com(0, "www.example.invalid", "")), "serviceName"), ("署名201字", await ca.Post(Common, Com(0, "名前", new string('い', 201))), "signature"),
-            ("署名に {{", await ca.Post(Common, Com(0, "名前", "{{service_name}}")), "signature"), ("署名に制御文字", await ca.Post(Common, Com(0, "名前", "署名\u0007")), "signature"),
-            ("署名にURL", await ca.Post(Common, Com(0, "名前", "https://example.invalid")), "signature"),
-            ("余分な項目", await ca.Send(HttpMethod.Post, Common, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"serviceName\":\"a\",\"signature\":\"\",\"x\":1}"), "body"),
+            ("署名201字", await ca.Post(Common, Com(0, new string('い', 201))), "signature"),
+            ("署名に {{", await ca.Post(Common, Com(0, "{{service_name}}")), "signature"), ("署名に制御文字", await ca.Post(Common, Com(0, "署名\u0007")), "signature"),
+            ("署名にURL", await ca.Post(Common, Com(0, "https://example.invalid")), "signature"),
+            ("余分な項目", await ca.Send(HttpMethod.Post, Common, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"signature\":\"\",\"x\":1}"), "body"),
+            ("以前のメール専用の名前", await ca.Send(HttpMethod.Post, Common, "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedVersion\":0,\"serviceName\":\"a\",\"signature\":\"\"}"), "body"),
         };
         foreach (var (label, r, expect) in badCommon) Check(r.Code == 400 && Code(r) == expect, $"共通項目の拒否：{label}。実際：{r.Code} {r.Body}");
         Check(RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "", "共通項目の拒否では何も書かない");
-        var c1 = await ca.Post(Common, Com(0, "  合成サービス  ", "署名1行目\r\n署名2行目"));
+        // サービス名は共通設定の1か所。ここでは表示するだけ
+        await h.Db(async d => { var x = await d.ServiceSettings.SingleOrDefaultAsync(v => v.Id == 1); if (x is null) d.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = "合成サービス", RowVersion = 1 }); else x.Name = "合成サービス"; await d.SaveChangesAsync(); });
+        var c1 = await ca.Post(Common, Com(0, "署名1行目\r\n署名2行目"));
         Check(c1.Code == 200 && c1.Json().GetProperty("serviceName").GetString() == "合成サービス" && c1.Json().GetProperty("signature").GetString() == "署名1行目\n署名2行目" && Ver(c1) == 1, "共通項目の保存（trim・LF正規化・版1）");
-        Check((await ca.Post(Common, Com(0, "古い", ""))).Code == 409 && Code(await ca.Post(Common, Com(0, "古い", ""))) == "version", "共通項目の古い版は409 version");
+        Check((await ca.Post(Common, Com(0, ""))).Code == 409 && Code(await ca.Post(Common, Com(0, ""))) == "version", "共通項目の古い版は409 version");
         var commonStored = await h.Db(d => MailTemplateStore.CommonAsync(d, CancellationToken.None));
         Check(commonStored.ServiceName == "合成サービス" && commonStored.Signature == "署名1行目\n署名2行目", "送信側の読み出しが共通項目を返す");
         var cr = await ca.Post(Common + "/reset", Reset(1));
-        Check(cr.Code == 200 && Ver(cr) == 2 && cr.Json().GetProperty("serviceName").GetString() == "SEM" && cr.Json().GetProperty("signature").GetString() == "", "共通項目を既定に戻す（行は残り版+1）");
+        Check(cr.Code == 200 && Ver(cr) == 2 && cr.Json().GetProperty("serviceName").GetString() == "合成サービス" && cr.Json().GetProperty("signature").GetString() == "", "共通項目を既定に戻す（行は残り版+1）");
         snapshot = await RoleChecks.All(h);
-        Check((await ca.Post(Common + "/reset", Reset(2))).Code == 200 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "" && (await ca.Post(Common, Com(1, "ABA", ""))).Code == 409, "既に既定なら何も書かない・古い版は409（ABAなし）");
+        Check((await ca.Post(Common + "/reset", Reset(2))).Code == 200 && RoleChecks.Changed(snapshot, await RoleChecks.All(h)) == "" && (await ca.Post(Common, Com(1, ""))).Code == 409, "既に既定なら何も書かない・古い版は409（ABAなし）");
 
         // ---- 監査：種類・版・文字数・ハッシュだけ。文面の文字はどこにも出ない -----------------------------------------------------------------
         var audits = await h.Db(d => d.Audits.AsNoTracking().Where(a => a.Id.StartsWith("mtp:")).ToListAsync());

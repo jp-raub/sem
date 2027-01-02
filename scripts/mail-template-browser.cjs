@@ -156,11 +156,11 @@ async function body(args) {
   check(heads.length === 2 && heads.every(h => h === '種類名/送信されるタイミング') && await page.locator('#mt-section-user h2').textContent() === 'ユーザー向け通知内容' && await page.locator('#mt-section-admin h2').textContent() === '管理者向け通知内容', '表は「種類名」「送信されるタイミング」だけで、ユーザー向け・管理者向けに分かれる');
   const adminKinds = api.json.items.filter(i => i.audience === 'admin').map(i => i.label);
   check(adminKinds.length >= 3 && JSON.stringify(await page.locator('#mt-list-admin tbody th').allTextContents()) === JSON.stringify(adminKinds) && (await page.locator('.mt-list tbody td').allTextContents()).every(t => t.length > 0), '管理者向けの表は管理者向けの種類だけで、送信されるタイミングが全行にある');
-  check(await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値はサービス名「SEM」・署名なし');
+  check((await content('#mt-common-current-name')) === '合成セッション' && await page.locator('#mt-common-signature').inputValue() === '', '共通項目の初期値は共通設定のサービス名・署名なし');
   const intro = await text('#mail-templates .preview-notice');
   check(intro.includes('プレビューは未対応') && intro.includes('確認のあとに反映') && !/テスト送信|プレビューを表示/.test(await content('#mail-templates')), '説明にプレビュー未対応と確認のあとに反映を示し、プレビュー・テスト送信の入口を出さない');
   check(await page.locator('#mt-editor').getAttribute('data-state') === 'none' && await page.locator('#mt-save,#mt-reset').count() === 0, '種類を選ぶまで編集欄は出ない');
-  check(await page.evaluate(() => ['#mt-common-name', '#mt-common-signature'].every(s => document.querySelector(s).labels.length === 1)), '共通項目の入力欄にラベルが結び付いている');
+  check(await page.evaluate(() => ['#mt-common-signature'].every(s => document.querySelector(s).labels.length === 1)), '共通項目の入力欄にラベルが結び付いている');
   lap('入口・一覧');
  }
 
@@ -342,21 +342,21 @@ async function body(args) {
   lap('エラー');
  }
 
- // ---- 11 共通項目（サービス名・署名）：確認つきの保存・URL拒否・初期値へ戻す ----
+ // ---- 11 共通項目（署名。サービス名は共通設定の値を表示するだけ）：確認つきの保存・URL拒否・初期値へ戻す ----
  {
   await page.locator('#mt-close').click();
   if (await page.locator('#mt-confirm:not([hidden])').count()) await confirmOk();
   await page.waitForFunction(() => !document.querySelector('#mt-editor-dialog').open);
-  check((await text('#mt-common-current-name')) === 'SEM' && (await text('#mt-common-current-signature')).includes('なし'), '署名の枠に現在の値（サービス名「SEM」・署名なし）を表示する');
+  check((await text('#mt-common-current-name')) === '合成セッション' && (await text('#mt-common-current-signature')).includes('なし'), '署名の枠に現在の値（共通設定のサービス名・署名なし）を表示する');
   await page.locator('#mt-common-edit').click();
   await page.waitForFunction(() => document.querySelector('#mt-common-dialog').open);
-  await fillHold('#mt-common-name', '合成サービス名');
+  check(await page.locator('#mt-common-name').count() === 0, 'サービス名はここでは編集できない（共通設定の1か所）');
   await fillHold('#mt-common-signature', '合成署名1行目\n署名2行目');
   check((await text('#mt-common-dirty')) === '未保存の変更があります', '共通項目も未保存の変更を示す');
   const m = mark();
   await budget(3);
   await askOpen('#mt-common-save');
-  check(since(m).length === 0 && (await text('#mt-confirm-text')).includes('共通項目'), '共通項目の保存も確認が出て、確認の前はPOSTしない');
+  check(since(m).length === 0 && (await text('#mt-confirm-text')).includes('署名'), '共通項目の保存も確認が出て、確認の前はPOSTしない');
   await confirmCancel();
   check(since(m).length === 0 && await page.evaluate(() => document.activeElement?.id === 'mt-common-save'), '「やめる」でPOSTせず、フォーカスを保存ボタンへ戻す');
   await fillHold('#mt-common-signature', '合成署名 https://example.invalid/x');
@@ -365,19 +365,19 @@ async function body(args) {
   check(since(m).length === 1 && common() === null && await page.locator('#mt-common-signature').getAttribute('aria-invalid') === 'true', '署名にURLを含めると保存は拒否され（400）、何も保存されず、入力欄の近くに案内を出す');
   await fillHold('#mt-common-signature', '合成署名1行目\n署名2行目');
   await askOpen('#mt-common-save'); await confirmOk();
-  await waitStatus('ok', '署名・サービス名を保存しました');
+  await waitStatus('ok', '署名を保存しました');
   await page.waitForFunction(() => !document.querySelector('#mt-common-dialog').open);
-  check((await text('#mt-common-current-name')) === '合成サービス名' && (await text('#mt-common-current-signature')).includes('署名2行目'), '保存できたらモーダルが閉じ、署名の枠にサーバーの結果を表示する');
+  check((await text('#mt-common-current-name')) === '合成セッション' && (await text('#mt-common-current-signature')).includes('署名2行目'), '保存できたらモーダルが閉じ、署名の枠にサーバーの結果を表示する');
   const s = sent(m);
-  check(s.length === 2 && s[1].path === LIST_PATH + '/common' && Object.keys(s[1].body).join() === 'operationId,expectedVersion,serviceName,signature' && s[1].body.expectedVersion === 0 && s[1].body.serviceName === '合成サービス名', '共通項目の保存は固定の4項目だけを送る');
+  check(s.length === 2 && s[1].path === LIST_PATH + '/common' && Object.keys(s[1].body).join() === 'operationId,expectedVersion,signature' && s[1].body.expectedVersion === 0, '共通項目の保存は固定の3項目だけを送る');
   const c = common();
-  check(c && c.ServiceName === '合成サービス名' && c.Signature === '合成署名1行目\n署名2行目' && c.Version === 1 && await page.locator('#mt-common-name').inputValue() === '合成サービス名' && await page.locator('#mt-common-reset').isEnabled(), 'DBに版1で保存され、画面はサーバーの結果を表示し、初期値へ戻せる');
+  check(c && c.Signature === '合成署名1行目\n署名2行目' && c.Version === 1 && await page.locator('#mt-common-reset').isEnabled(), 'DBに版1で保存され、画面はサーバーの結果を表示し、初期値へ戻せる');
   await page.locator('#mt-common-edit').click();
   await page.waitForFunction(() => document.querySelector('#mt-common-dialog').open);
   await askOpen('#mt-common-reset'); await confirmOk();
   await waitStatus('ok', '初期値へ戻しました');
   const r = sent(m).at(-1);
-  check(r.path === LIST_PATH + '/common/reset' && Object.keys(r.body).join() === 'operationId,expectedVersion' && r.body.expectedVersion === 1 && common().ServiceName === 'SEM' && common().Signature === '' && await page.locator('#mt-common-name').inputValue() === 'SEM' && await page.locator('#mt-common-reset').isDisabled(), '初期値へ戻す：確認のあと版1で送り、サービス名「SEM」・署名なしへ戻る');
+  check(r.path === LIST_PATH + '/common/reset' && Object.keys(r.body).join() === 'operationId,expectedVersion' && r.body.expectedVersion === 1 && common().Signature === '' && await page.locator('#mt-common-reset').isDisabled(), '初期値へ戻す：確認のあと版1で送り、署名なしへ戻る');
   lap('共通項目');
  }
 

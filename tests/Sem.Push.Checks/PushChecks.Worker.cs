@@ -21,7 +21,7 @@ static partial class PushChecks
         Check(!headers.ContainsKey("Set-Cookie"), "Cookieを設定しない");
 
         // ---- 内容：最小（pushで固定文言・notificationclickで/を開く）。キャッシュ・fetch横取り・通信・保存・秘密を持たない ----
-        Check(expected.Contains("addEventListener('push'") && expected.Contains("addEventListener('notificationclick'") && expected.Contains("SEMからの通知があります") && expected.Contains("openWindow(dest)") && expected.Contains("'/#/admin/approvals' + (ADMIN_REF.test(ref)"),
+        Check(expected.Contains("addEventListener('push'") && expected.Contains("addEventListener('notificationclick'") && expected.Contains("新しい通知があります") && expected.Contains("openWindow(dest)") && expected.Contains("'/#/admin/approvals' + (ADMIN_REF.test(ref)"),
             "push と notificationclick だけを扱い、固定の汎用文言を表示して / を開く（管理者向けの通知だけ /#/admin/approvals）");
         foreach (var forbidden in new[] { "'fetch'", "fetch(", "caches", "importScripts", "localStorage", "indexedDB", "console.", "XMLHttpRequest", "WebSocket", "skipWaiting", "'sync'", "'message'" })
             Check(!expected.Contains(forbidden), "Service Workerはキャッシュ・fetch・通信・保存・ログを持たない: " + forbidden);

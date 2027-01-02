@@ -111,7 +111,7 @@ public sealed partial class NotificationWorker
         if (!await db.Set<UserNotificationPreference>().AsNoTracking().AnyAsync(p => p.UserId == recipient.UserId && p.ManualMailOptedIn, ct)) return (Cancelled, ManualPushPlanner.OptedOut, null);
         var ev = await db.SessionEvents.AsNoTracking().Include(e => e.Phases).Include(e => e.Admins).SingleOrDefaultAsync(e => e.Id == recipient.EventId, ct);
         if (ev is null || !NotificationReader.IsVisible(ev, recipient.UserId, user.IsAdmin, now)) return (Cancelled, "NotVisible", null);
-        try { return (null, "Send", ManualNotificationMailComposer.Compose(row.RecipientId, user.Email!, ev.Title, operation.Subject, operation.Body)); }
+        try { return (null, "Send", ManualNotificationMailComposer.Compose(row.RecipientId, user.Email!, ev.Title, operation.Subject, operation.Body, await ServiceName.ForMessagesAsync(db, ct))); }
         catch (ArgumentException) { return (Failed, "Payload", null); } // 件名・宛先に使えない値
     }
 

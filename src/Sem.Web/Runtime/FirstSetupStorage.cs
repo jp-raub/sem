@@ -120,7 +120,7 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
     /// 初期管理者の作成の受付（PR④。境界を通り、入力の形式を確かめた後に呼ぶ）。同じ <c>operationId</c> は同じ結果、
     /// 作成中の別の <c>operationId</c> は 409 <c>busy</c>、段階B以外は 409 <c>state</c>、③が必要で未確認なら 409 <c>mail-required</c>。作成は要求から切り離して実行する。
     /// </summary>
-    public Task<Reply> StartAdminAsync(string id, string email, string displayName)
+    public Task<Reply> StartAdminAsync(string id, string email, string displayName, string serviceName)
     {
         lock (gate) {
             if (current is not null && currentAdmin && string.Equals(operationId, id, StringComparison.Ordinal)) return current;
@@ -130,17 +130,17 @@ internal sealed class FirstSetupStorage(FirstSetupStartup startup, FirstSetupSta
             resume = Phase.Admin;
             phase = Phase.Applying;
             operationId = id; currentAdmin = true;
-            return current = Task.Run(() => ExecuteAdminAsync(email, displayName));
+            return current = Task.Run(() => ExecuteAdminAsync(email, displayName, serviceName));
         }
     }
 
-    async Task<Reply> ExecuteAdminAsync(string email, string displayName)
+    async Task<Reply> ExecuteAdminAsync(string email, string displayName, string serviceName)
     {
         lock (gate) { held?.Dispose(); held = null; }
         // ③で受信を確認した設定があれば、作成と同じトランザクションで有効化する。
         var activation = mail.Verified;
         FirstSetupAdminResult r;
-        try { r = await startup.CreateAdminAsync(email, displayName, log, CancellationToken.None, activation); }
+        try { r = await startup.CreateAdminAsync(email, displayName, log, CancellationToken.None, activation, serviceName); }
         catch (Exception) { r = new(FirstSetupAdminOutcome.Failed, "unexpected"); }
         var reissued = r.Reissued ? " reissued=yes" : "";
         if (r.Outcome == FirstSetupAdminOutcome.MailSent) {

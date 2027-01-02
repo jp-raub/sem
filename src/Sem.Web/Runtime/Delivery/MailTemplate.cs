@@ -160,7 +160,7 @@ public static class MailTemplateCatalog
     /// <summary>編集不可の5種（設計書2章。メール送信設定が未完・DBが空・ホスト運用者のCLIから送るため、DBのテンプレートに依存しない）。</summary>
     public static readonly IReadOnlyList<string> NonEditableKinds = ["setup.guide", "recovery.emergency", "setup.mailprobe", "mailsettings.verify", "mailsettings.verify.setup"];
 
-    const string Intro = "{{service_name}}（Session Event Manager）です。\n\n";
+    const string Intro = "{{service_name}} です。\n\n";
     const string Safety = "このメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n";
     const string ProxySafety = "この操作に心当たりがない場合は、イベントの主催者へご連絡ください。\nこのメールは送信専用です。\n";
 
@@ -184,7 +184,7 @@ public static class MailTemplateCatalog
 
     static readonly MailTemplateItem EventTitle = Line(subjectOk: true, required: true);
 
-    // 認証の知らせは「SEM（Session Event Manager）です。」の導入と送信専用の案内を持たない（現行の文面と同じ）。安全の一文は種類ごとの固定部品（先頭に空行）。
+    // 認証の知らせは「（サービス名） です。」の導入と送信専用の案内を持たない（現行の文面と同じ）。安全の一文は種類ごとの固定部品（先頭に空行）。
     static MailTemplateDefinition Auth(string id, Dictionary<string, MailTemplateItem> extra, string subject, string body, string trailer) => Def(id, extra, subject, body, "\n" + trailer);
 
     static readonly IReadOnlyList<MailTemplateDefinition> Definitions =
@@ -307,7 +307,7 @@ public static class MailTemplateCatalog
 /// <summary>送信データ（現行の組み立ての入力）から差し込み値を作る。送信経路（第2段）が <see cref="MailTemplateComposition"/> 経由で使う本番の接続口。</summary>
 public static class MailTemplateValues
 {
-    const string Default = "SEM";
+    const string Default = ServiceName.Default;
 
     public static (string KindId, Dictionary<string, string> Values) ForBusiness(string kind, BusinessMailOutbox.Payload p)
     {
