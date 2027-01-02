@@ -3000,7 +3000,7 @@ window.SemEventView=(()=>{
     lab.append(cb,h('strong',{},' '+(u.displayName||'（表示名なし）')),h('span',{class:'tiny muted'},'　'+SN_CHANGE[u.change]+(u.status==='active'?'':u.status==='disabled'?'（停止中のため通知しません）':'（アカウントがないため通知しません）')));
     li.append(lab,h('div',{class:'tiny'},'今：'+snSlots(u.before)),h('div',{class:'tiny'},'戻した後：'+snSlots(u.after)));ul.append(li);});
    w.append(ul);}
-  const f=h('div',{class:'form-grid'}),lab=h('label'),cap=h('span',{class:'compact-caption'},'操作の理由（必須・200字まで。監査に残ります）'),inp=h('input',{id:'snap-rb-reason',name:'RollbackReason',type:'text',autocomplete:'off',maxlength:'200',required:'required'});inp.value=p.reason;if(s.runBusy)inp.disabled=true;
+  const f=h('div',{class:'form-grid'}),lab=h('label'),cap=h('span',{class:'compact-caption'},'操作の理由（必須・200字まで。監査には先頭の100文字まで残ります）'),inp=h('input',{id:'snap-rb-reason',name:'RollbackReason',type:'text',autocomplete:'off',maxlength:'200',required:'required'});inp.value=p.reason;if(s.runBusy)inp.disabled=true;
   inp.addEventListener('input',()=>{p.reason=inp.value;snSync(c);});lab.append(cap,inp);f.append(lab);w.append(f,h('p',{class:'tiny muted',id:'snap-rb-reason-count'}));
   const act=h('div',{class:'actions'}),run=h('button',{type:'button',id:'snap-rb-run',class:'primary'},s.runBusy?'実行しています':'この時点へ戻す');
   run.onclick=()=>{if(run.disabled)return;p.confirm=true;s.focus='snap-rb-confirm-yes';snPaint(c);};act.append(run);if(!s.runBusy)act.append(' ',close);w.append(act,h('p',{class:'tiny muted',id:'snap-rb-hint'}));
@@ -3208,7 +3208,7 @@ window.SemEventView=(()=>{
      // 兼務の例外（QRQ19）：サーバーが兼務の制限で断ったあとだけ出す。外すのは兼務の制限だけで、曲数・人数の上限は変わらない。
      if(m.askException){const l=el('label',{class:'inline'}),cb=el('input',{type:'checkbox',id:'proxy-part-exception',name:'PartException'});cb.checked=m.exception;if(m.busy||m.locked)cb.disabled=true;l.append(cb,'兼務の例外として登録する');nodes.push(l,el('p',{class:'tiny muted'},'同じ曲で通常の組み合わせを超えて兼ねる登録です。監査に「兼務の例外」と記録されます。曲数と人数の上限は変わりません。'));}focus=m.unknown?null:'#proxy-pick-list input';}
    }else nodes.push(el('p',{class:'notice',id:'proxy-notify-note'},m.name+' さんの「'+m.label+'」の'+(m.spec?'申込みを解除します。':'登録を削除します。')+'本人へ解除のメールが送られ、イベント画面にも変更が表示されます。'+(m.spec?'観覧の解除メールには、入力した理由は含まれません（理由は監査に記録されます）。':'入力した理由はそのメールに含まれます。')));
-   const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査に記録されます）',ta);nodes.push(rl);
+   const rl=el('label'),ta=el('textarea',{id:'proxy-reason',name:'ProxyReason','aria-required':'true'});ta.value=m.reason;if(m.busy||m.locked)ta.disabled=true;rl.append('理由（必須・1〜500文字。監査には先頭の100文字まで記録されます）',ta);nodes.push(rl);
    if(m.kind==='release'||m.kind==='answers')focus=m.unknown?null:'#proxy-reason';
    submit.textContent=m.unknown?'結果を確認して再送する':(m.kind==='register'?'登録する':m.kind==='spectate'?'申し込む':m.kind==='answers'?'更新する':'削除する');cancel.hidden=false;cancel.textContent=m.unknown?'閉じる':'キャンセル';
   }
