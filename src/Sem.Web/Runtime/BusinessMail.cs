@@ -122,7 +122,7 @@ public static class BusinessMailComposer
     {
         if (p.Extra is { Length: > 0 }) return ComposeMixed(notificationId, p, LeaderLine(kind, p), template, common); // 種類の違う通知を1通にまとめたもの：どちらにも当てはまる件名・書き出しにする
         var (id, values) = MailTemplateValues.ForBusiness(kind, p); // 種別と代理の印の組が合わなければ ArgumentException（現行どおり）
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p); return (l.Subject, l.TextBody); }, common);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(notificationId, kind, p, common?.ServiceName ?? ServiceName.Default); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
     }
 
@@ -141,46 +141,46 @@ public static class BusinessMailComposer
     internal static OutgoingEmail ComposeMixed(string notificationId, BusinessMailOutbox.Payload p, string leaderLine, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
         var (id, values) = MailTemplateValues.ForItem("", p, leaderLine); // 件名と前後の文だけ編集できる（QNT42）。変更の内容の並びはシステムが入れる
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeMixedLegacy(notificationId, p, leaderLine); return (l.Subject, l.TextBody); }, common);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeMixedLegacy(notificationId, p, leaderLine, common?.ServiceName ?? ServiceName.Default); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body);
     }
 
     /// <summary>1通にまとめたメールの現行の直書き文面（退避先・既定文面の同一出力の基準）。</summary>
-    public static OutgoingEmail ComposeMixedLegacy(string notificationId, BusinessMailOutbox.Payload p, string leaderLine)
+    public static OutgoingEmail ComposeMixedLegacy(string notificationId, BusinessMailOutbox.Payload p, string leaderLine, string service = ServiceName.Default)
     {
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n次のイベントの申し込み内容に、次の変更がありました。\n\nイベント：").Append(p.Title).Append('\n');
+        body.Append(service).Append(" です。\n\n次のイベントの申し込み内容に、次の変更がありました。\n\nイベント：").Append(p.Title).Append('\n');
         if (When(p.At) is { } when) body.Append("開催日時：").Append(when).Append('\n');
         body.Append("\n変更の内容：\n・").Append(leaderLine).Append('\n');
         foreach (var line in p.Extra ?? []) body.Append('・').Append(line).Append('\n');
-        body.Append("\n現在の状況は SEM のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, "【SEM】申し込み内容の変更のお知らせ：" + p.Title, body.ToString());
+        body.Append("\n現在の状況は ").Append(service).Append(" のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, "【" + service + "】申し込み内容の変更のお知らせ：" + p.Title, body.ToString());
     }
 
     /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
-    public static OutgoingEmail ComposeLegacy(string notificationId, string kind, BusinessMailOutbox.Payload p)
+    public static OutgoingEmail ComposeLegacy(string notificationId, string kind, BusinessMailOutbox.Payload p, string service = ServiceName.Default)
     {
-        if (kind == BusinessMailOutbox.Register && p.Op == BusinessMailOutbox.ProxyRegister) return ComposeProxy(notificationId, p, "演奏登録を行いました", "演奏登録を行いました", "代理による演奏登録", "現在の登録状況は SEM のイベントページで確認できます。");
-        if (kind == BusinessMailOutbox.Answers && p.Op == BusinessMailOutbox.ProxyAnswers) return ComposeProxy(notificationId, p, "回答を更新しました", "設問への回答を更新しました", "代理による回答の更新", "回答の内容は SEM のイベントページで確認できます。");
+        if (kind == BusinessMailOutbox.Register && p.Op == BusinessMailOutbox.ProxyRegister) return ComposeProxy(notificationId, p, "演奏登録を行いました", "演奏登録を行いました", "代理による演奏登録", "現在の登録状況は " + service + " のイベントページで確認できます。", service);
+        if (kind == BusinessMailOutbox.Answers && p.Op == BusinessMailOutbox.ProxyAnswers) return ComposeProxy(notificationId, p, "回答を更新しました", "設問への回答を更新しました", "代理による回答の更新", "回答の内容は " + service + " のイベントページで確認できます。", service);
         if (p.Op is not null || kind == BusinessMailOutbox.Answers) throw new ArgumentException("kind"); // 種別と代理の印の組が合わない（誤った文面を送らない）
         var release = kind == BusinessMailOutbox.Release;
-        var subject = release ? $"【SEM】演奏登録を解除しました：{p.Title}" : $"【SEM】演奏登録を受け付けました：{p.Title}";
+        var subject = release ? $"【{service}】演奏登録を解除しました：{p.Title}" : $"【{service}】演奏登録を受け付けました：{p.Title}";
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n")
+        body.Append(service).Append(" です。\n\n")
             .Append(release ? "次のイベントの演奏登録が解除されました。\n\n" : "次のイベントへの演奏登録を受け付けました。\n\n")
             .Append("イベント：").Append(p.Title).Append('\n');
         if (When(p.At) is { } when) body.Append("開催日時：").Append(when).Append('\n');
         AppendSongs(body, p, release ? "解除された曲とパート：" : "登録した曲とパート：");
         if (release && p.Reason.Length > 0) body.Append("\n解除の理由：\n").Append(p.Reason).Append('\n');
-        body.Append("\n現在の登録状況は SEM のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
+        body.Append("\n現在の登録状況は ").Append(service).Append(" のイベントページで確認できます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, subject, body.ToString());
     }
 
     // 代理登録・代理の回答更新：管理者が本人に代わって変更したことを、操作した管理者の表示名・種別・操作日時で示す。理由は代理登録だけ出す。曲名・パートは代理登録だけ。回答値は出さない。
-    static OutgoingEmail ComposeProxy(string notificationId, BusinessMailOutbox.Payload p, string subjectPhrase, string did, string kindLabel, string where)
+    static OutgoingEmail ComposeProxy(string notificationId, BusinessMailOutbox.Payload p, string subjectPhrase, string did, string kindLabel, string where, string service)
     {
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n")
+        body.Append(service).Append(" です。\n\n")
             .Append(p.By).Append(" さん（管理者）が、あなたの代わりに").Append(did).Append("。\n\n")
             .Append("種類：").Append(kindLabel).Append('\n')
             .Append("イベント：").Append(p.Title).Append('\n');
@@ -190,7 +190,7 @@ public static class BusinessMailComposer
         // 理由は代理登録だけ。本文（プレーンテキスト）にだけ置き、件名・ヘッダーへは入れない。改行は \n へ揃える。
         if (p.Op == BusinessMailOutbox.ProxyRegister && p.Reason.Length > 0) body.Append("\n管理者が入力した理由：\n").Append(p.Reason.Replace("\r\n", "\n").Replace('\r', '\n')).Append('\n');
         body.Append('\n').Append(where).Append("\nこの操作に心当たりがない場合は、イベントの主催者へご連絡ください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, $"【SEM】管理者があなたの{subjectPhrase}：{p.Title}", body.ToString());
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, notificationId), p.To, $"【{service}】管理者があなたの{subjectPhrase}：{p.Title}", body.ToString());
     }
 
     static void AppendSongs(StringBuilder body, BusinessMailOutbox.Payload p, string heading)

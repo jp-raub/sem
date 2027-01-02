@@ -26,7 +26,7 @@ let browser, proxy, checks = 0, lastCheck = '', host;
 const check = (value, label) => { assert(value, label); lastCheck = label; checks++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const lines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
-const EMAIL = 'first-admin@example.invalid', NAME = '合成 初期管理者';
+const EMAIL = 'first-admin@example.invalid', NAME = '合成 初期管理者', SERVICE = '合成セッション会';
 const RECIPIENT = 'recipient@example.invalid', FROM = 'sender@example.invalid', SMTP_USER = 'synthetic-user', SMTP_PASSWORD = 'synthetic-pass-7q';
 const UNREACHABLE = 'サーバーに接続できません';
 const hosts = [], secrets = [SMTP_PASSWORD];
@@ -225,7 +225,7 @@ async function enterCode(page) {
   check(/SEM_SETUP_MAIL result=address-rejected/.test(host.err), '③：ログは固定語だけ');
   const direct = await a.page.evaluate(async () => {
    const t = (await (await fetch('/api/first-setup/csrf', { credentials: 'same-origin' })).json()).token;
-   const r = await fetch('/api/first-setup/admin', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': t }, body: JSON.stringify({ operationId: 'a'.repeat(32), email: 'first-admin@example.invalid', displayName: '合成' }) });
+   const r = await fetch('/api/first-setup/admin', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': t }, body: JSON.stringify({ operationId: 'a'.repeat(32), email: 'first-admin@example.invalid', displayName: '合成', serviceName: '合成' }) });
    return [r.status, await r.text()];
   });
   check(direct[0] === 409 && direct[1] === '{"code":"mail-required"}' && !/SEM_SETUP_ADMIN/.test(host.err), '④：確認前に直接送っても 409 mail-required（作成しない）');
@@ -325,7 +325,7 @@ async function enterCode(page) {
   check(await s1.page.locator('#fs-mail-host').inputValue() === 'smtp.example.invalid' && await s1.page.locator('#fs-mail-password').inputValue() === '', 'やり直し：入力は残り、パスワードは消えている');
   await s1.page.getByRole('button', { name: '管理者の登録へ戻る' }).click(); await waitState(s1.page, 'admin');
 
-  await s1.page.getByLabel('メールアドレス').fill('not-an-email'); await s1.page.getByLabel('表示名').fill(NAME);
+  await s1.page.getByLabel('メールアドレス').fill('not-an-email'); await s1.page.getByLabel('サービス名').fill(SERVICE); await s1.page.getByLabel('表示名').fill(NAME);
   await s1.page.getByRole('button', { name: '登録を始める' }).click(); await hasError(s1.page, '形式が正しくありません');
   check(await stateOf(s1.page) === 'admin' && await s1.page.getByLabel('メールアドレス').getAttribute('aria-invalid') === 'true', '④：形式の誤りは admin のまま');
   await s1.page.getByLabel('メールアドレス').fill(EMAIL);
@@ -382,7 +382,7 @@ async function enterCode(page) {
   await envTab.getByRole('button', { name: '受信を確認して設定する' }).click(); await waitState(envTab, 'admin');
   check(/SEM_SETUP_MAIL_VERIFIED/.test(env.err), 'SEM_MAIL_* あり：受信を確認できる');
   await waitState(s3.page, 'admin'); // 元のタブは定期読取で④へ（SEM_MAIL_* の有無に関わらず③を通る）
-  await s3.page.getByLabel('メールアドレス').fill(EMAIL); await s3.page.getByLabel('表示名').fill(NAME);
+  await s3.page.getByLabel('メールアドレス').fill(EMAIL); await s3.page.getByLabel('サービス名').fill(SERVICE); await s3.page.getByLabel('表示名').fill(NAME);
   await s3.page.getByRole('button', { name: '登録を始める' }).click(); await waitState(s3.page, 'mail-sent');
   await until(() => env.exitCode !== null, '合成ホストの終了', 100);
   check(env.exitCode === 0 && fs.existsSync(path.join(env.dir, 'admin-mail.txt')), 'SEM_MAIL_* あり：そのまま登録できる');

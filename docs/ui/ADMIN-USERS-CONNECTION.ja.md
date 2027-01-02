@@ -123,6 +123,8 @@ PR①のAPI（`POST /api/ui/admin/users/roles`）を、既存の編集モード�
 
 ## サイト設定API（WP22 PR③）
 
+「サイト名」は2027-01-02から画面で「サービス名」と表記し、URL・`{{ }}` も拒否する（[サービス名の接続](SERVICE-NAME-CONNECTION.ja.md)）。
+
 サイト名・説明（`ServiceSettings` の唯一の行）の読取と保存を、**サーバーのAPIだけ**追加した。画面（サービス管理のサイト名・説明の編集）は未接続で、UIはWP22 PR④で接続する。DTO・既存の読み取り投影のキー集合・`Sem.Storage`・migration・Program.cs・ProductUI・wwwrootは変更していない（新エンドポイントとして追加）。実装は `Runtime/SiteSettingsEditService.cs`・`SiteSettingsEditEndpoints.cs`（登録は `AddSemEventAdmin`／`MapSemEventCreation`。demoには存在しない）。
 
 ### `GET /api/ui/site-settings/editor`（全体管理者のみ）

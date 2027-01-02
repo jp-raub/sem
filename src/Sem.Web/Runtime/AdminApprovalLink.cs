@@ -22,7 +22,7 @@ public static partial class AdminApprovalLink
     public static OutgoingEmail Append(OutgoingEmail email, string? origin, string? reference)
     {
         var url = Url(origin, reference);
-        var line = url is null ? "承認待ちボックスは、SEMのメニューの「承認待ちボックス」から開けます。" : (IsRef(reference) ? "承認待ちボックスで開く（要ログイン）：" : "承認待ちボックスの一覧を開く（要ログイン）：") + url; // リンクが作れないときも固定の案内を添える（メールの経路が新しい版かどうかを、受け取った側が見分けられる）
+        var line = url is null ? "承認待ちボックスは、メニューの「承認待ちボックス」から開けます。" : (IsRef(reference) ? "承認待ちボックスで開く（要ログイン）：" : "承認待ちボックスの一覧を開く（要ログイン）：") + url; // リンクが作れないときも固定の案内を添える（メールの経路が新しい版かどうかを、受け取った側が見分けられる）
         return new OutgoingEmail(email.MessageId, email.Recipient, email.Subject, email.TextBody.TrimEnd('\n') + "\n\n" + line + "\n");
     }
 }

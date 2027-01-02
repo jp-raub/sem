@@ -179,13 +179,13 @@ async function siteSection(c) {
    labels: labels.map(l => [l.querySelector('.compact-caption').firstChild.textContent, l.querySelector('.field-status').textContent, l.querySelector('.field-status').hidden, !!l.querySelector('.field-help button.help-button'), l.querySelector('input').id, l.querySelector('input').name, l.querySelector('input').required, l.querySelector('input').maxLength, l.querySelector('input').disabled].join('/')),
    p: sec.querySelector('p.tiny').textContent };
  });
- check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイト設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サイト名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。右下の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
+ check(skeleton.after && skeleton.tag === 'SECTION' && skeleton.cls === 'panel site-identity' && skeleton.h2 === 'サイト設定' && skeleton.kids === 'H2.|DIV.form-grid|P.tiny muted' && skeleton.labels.join('|') === 'サービス名/必須/false/true/site-name/SiteName/true/60/false|表示説明/任意/false/true/site-subtitle/SiteSubtitle/false/80/false' && skeleton.p === '変更は下書きです。右下の保存で確定、取消で元に戻ります。', '見出しの直後に「サイトの基本設定」（最初から編集できる：入力欄は有効・必須の表示あり。固定mockの閲覧の見た目とは異なる）');
  const initial = await page.evaluate(() => ({ name: document.querySelector('#site-name').value, desc: document.querySelector('#site-subtitle').value }));
  check(initial.name.length > 0 && initial.desc === '' && await sameHeader(initial.name, '') && await page.locator('#admin-site-settings-notice').count() === 0, '閲覧：行なしは保存済みの名前（既存の解決順）と空の説明。ヘッダーも同じ');
  check(!/（模擬）|（デモ）|\(デモ\)|demo/i.test(await page.locator('#admin-site-settings').textContent()), '「（模擬）」「（デモ）」の注記・デモ要素を出さない');
  const initialName = initial.name;
  await page.locator('#admin-site-settings .help-button').first().click();
- check((await page.locator('#site-field-help').textContent()).includes('サイト名です。60文字以内') && await page.locator('#site-field-help').getAttribute('role') === 'tooltip', '閲覧：?ボタンでサイト名の入力説明（60文字以内）を表示する');
+ check((await page.locator('#site-field-help').textContent()).includes('サービスの名前です。60文字以内') && await page.locator('#site-field-help').getAttribute('role') === 'tooltip', '閲覧：?ボタンでサイト名の入力説明（60文字以内）を表示する');
  await page.locator('#admin-site-settings h2').click(); await page.locator('#admin-site-settings .help-button').first().blur();
  check(await page.locator('#site-field-help').count() === 0, '入力説明は離れると消える');
  lap('サイト設定：骨格');
@@ -214,7 +214,7 @@ async function siteSection(c) {
    const a = await siteStyle(reference), b = await siteStyle(page);
    a.style.forEach((x, i) => { if (JSON.stringify(x) !== JSON.stringify(b.style[i])) console.log('  差分', width, mode, i, JSON.stringify(x), JSON.stringify(b.style[i])); });
    if (JSON.stringify({ ...a, style: 0, h2: 0 }) !== JSON.stringify({ ...b, style: 0, h2: 0 })) console.log('  差分', width, mode, JSON.stringify({ ...a, style: 0 }), JSON.stringify({ ...b, style: 0 }));
-   const norm = x => ({ ...x, h2: 0, p: 0, style: x.style.map((e, i) => i === 12 && e ? e.slice(0, 11) : e) }); // 説明文の文言は、保存ボタンが右下に移ったため製品側だけ変えた（文言が違えば折り返しの高さも違う）
+   const norm = x => ({ ...x, h2: 0, p: 0, labels: x.labels.map(l => l.replace('サイト名', 'サービス名')), style: x.style.map((e, i) => i === 12 && e ? e.slice(0, 11) : i === 5 && e ? e.toSpliced(10, 1) : e) }); // 「サイト名」は製品側だけ「サービス名」と表記する（欄名の幅も違う）。説明文の文言は、保存ボタンが右下に移ったため製品側だけ変えた（文言が違えば折り返しの高さも違う）
    check(JSON.stringify(norm(a)) === JSON.stringify(norm(b)) && b.h2 === 'サイト設定' && a.style.filter(Boolean).length === 13, `サイト設定(${mode}・${width}px)の骨格・字体・配色・寸法が固定mockと一致（見出しの文字だけはメニューに揃えて食い違う）`);
    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `サイトの基本設定(${mode}・${width}px)で横はみ出しなし`);
   }
@@ -267,7 +267,7 @@ async function siteSection(c) {
   await page.evaluate(() => { const t = document.querySelector('#toast'); t.style.display = 'none'; t.textContent = ''; });
   await commitBtn().click();
   await page.waitForFunction(() => document.querySelector('#toast').style.display === 'block');
-  check(posts.length === k && svcText() === snap4 && (await toastText()) === 'サイト名は必須です（60文字以内）。表示説明は80文字以内です。' && await page.locator(`[data-site-error=${field}]`).count() === 1 && await page.locator(`#site-${field === 'name' ? 'name' : 'subtitle'}`).getAttribute('aria-invalid') === 'true' && (await dirty()).includes('サイト設定'), `${label}：送らず、mockのtoast文言と項目別のエラーを示し、下書きを保つ`);
+  check(posts.length === k && svcText() === snap4 && (await toastText()) === 'サービス名は必須です（60文字以内）。表示説明は80文字以内です。' && await page.locator(`[data-site-error=${field}]`).count() === 1 && await page.locator(`#site-${field === 'name' ? 'name' : 'subtitle'}`).getAttribute('aria-invalid') === 'true' && (await dirty()).includes('サイト設定'), `${label}：送らず、mockのtoast文言と項目別のエラーを示し、下書きを保つ`);
  };
  await blocked('   ', '', '名前が空白だけ', 'name');
  await nameBox().fill('合成名前'); check(await page.locator('[data-site-error]').count() === 0, '入力し直すとエラー表示は消える');
@@ -340,7 +340,7 @@ async function siteSection(c) {
   splan.push(act); const k = posts.length; await commitBtn().click(); await waitStatus(fragment);
   check(posts.length === k + 1 && (await dirty()).includes('サイト設定') && await commitBtn().isEnabled() && await commitBtn().textContent() === '変更を保存' && svcText() === snap8 && await noticeText() === '' && (await barShown(page)) && await nameBox().inputValue() === '合成注入用の名' && (!extra || await extra()), `${label}：固定文言を示し、下書きを保ち、成功と表示せず、DB不変`);
  };
- await failCase('400（name）', { status: 400, body: { error: 'x', code: 'name' } }, 'サイト名は必須です', async () => await page.locator('[data-site-error=name]').count() === 1);
+ await failCase('400（name）', { status: 400, body: { error: 'x', code: 'name' } }, 'サービス名は必須です', async () => await page.locator('[data-site-error=name]').count() === 1);
  await failCase('400（description）', { status: 400, body: { error: 'x', code: 'description' } }, '表示説明は80文字以内です', async () => await page.locator('[data-site-error=description]').count() === 1);
  await failCase('400（body）', { status: 400, body: { error: 'x', code: 'body' } }, '入力内容を確認してください');
  await failCase('403', { status: 403, body: { error: 'x' } }, '全体管理者の権限が必要です');
@@ -395,7 +395,7 @@ async function siteSection(c) {
  // ---- 10 401（保存時）：再ログインを案内し、保存済みとは表示しない ----
  await enter(); await nameBox().fill('合成401の名'); const snap10 = svcText();
  splan.push({ status: 401, body: { error: 'x' } }); await commitBtn().click(); await page.waitForSelector('#login-form');
- check(svcText() === snap10 && await sameHeader(DEFAULT_NAME, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && (await page.locator('#auth-status').textContent()).includes('セッションが終了しました'), '401：再ログインを案内し、保存済みとは表示しない。ヘッダーは既定（下書きは残さない）');
+ check(svcText() === snap10 && await sameHeader(svc().Name, DEFAULT_SMALL) && await page.locator('.edit-bar,#site-name').count() === 0 && (await page.locator('#auth-status').textContent()).includes('セッションが終了しました'), '401：再ログインを案内し、保存済みとは表示しない。ヘッダーは保存済みのサービス名と既定の説明（下書きは残さない）');
  await relogin(); await readBudget(20);
  lap('サイト設定：401');
 

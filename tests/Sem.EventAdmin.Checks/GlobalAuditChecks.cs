@@ -62,7 +62,7 @@ static class GlobalAuditChecks
 
         // ---- 5Wの列と詳細（操作前後の状態データ） ----------------------------------------------------------------------------------------
         var site = rows.Single(r => r.GetProperty("id").GetString() == "ga-s1");
-        Check(site.GetProperty("scope").GetString() == "システム" && site.GetProperty("item").GetString() == "共通設定／サイトの設定" && site.GetProperty("action").GetString() == "サイト名・説明などの変更" && site.GetProperty("stateRecorded").GetBoolean(), "システムの操作は 操作項目1＝システム・操作項目2＝設定項目・操作内容・状態データあり");
+        Check(site.GetProperty("scope").GetString() == "システム" && site.GetProperty("item").GetString() == "共通設定／サイトの設定" && site.GetProperty("action").GetString() == "サービス名・説明などの変更" && site.GetProperty("stateRecorded").GetBoolean(), "システムの操作は 操作項目1＝システム・操作項目2＝設定項目・操作内容・状態データあり");
         var ev = rows.First(r => r.GetProperty("id").GetString() == "ga-a1");
         Check(ev.GetProperty("scope").GetString() == "イベント" && ev.GetProperty("item").GetString() == "全体監査の合成イベント1" && !ev.GetProperty("stateRecorded").GetBoolean(), "イベントの操作は 操作項目1＝イベント・操作項目2＝イベント名・状態データなし");
         var d1 = await a.Get(Path + "/ga-s1"); var j1 = d1.Json();

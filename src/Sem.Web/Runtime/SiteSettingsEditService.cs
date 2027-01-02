@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Sem.Authentication;
+using Sem.Hosting;
 using Sem.Web.Core;
 using Sem.Web.Data;
 namespace Sem.Web.Runtime;
@@ -16,29 +17,19 @@ public sealed record SiteSettingsResult(EventAdminStatus Status, SiteSettingsVie
 public sealed class SiteSettingsInputException(string code) : Exception(code) { public string Code { get; } = code; }
 
 /// <summary>
-/// サイト設定（サイト名・説明）の入力検査（WP22 PR③）。余分・重複・欠落・型違いの項目は固定語で拒否し、入力値は応答・ログへ含めない。
+/// サイト設定（サービス名・説明）の入力検査（WP22 PR③）。余分・重複・欠落・型違いの項目は固定語で拒否し、入力値は応答・ログへ含めない。
 /// 名前は前後の空白を除いて1〜60字、説明は同0〜80字（暫定値。文字数はUnicodeの1文字を1とする）。制御文字・書式文字・孤立サロゲートは不可。
+/// 名前はメール・Pushの件名にも入るため、URLと <c>{{ }}</c> も不可（<see cref="ServiceNameRules"/>。初回設定と同じ規則）。
 /// </summary>
 public static class SiteSettingsEditRules
 {
-    public const int NameMax = 60, DescriptionMax = 80;
+    public const int NameMax = ServiceNameRules.Max, DescriptionMax = 80;
     static readonly string[] Fields = ["operationId", "expectedVersion", "name", "description"];
     const string RetentionField = "deliveryRetentionDays", DigestHourField = "dailyDigestHourJst", DigestMinuteField = "dailyDigestMinuteJst";
 
-    internal static bool Clean(string s)
-    {
-        for (var i = 0; i < s.Length;)
-        {
-            if (Rune.DecodeFromUtf16(s.AsSpan(i), out var rune, out var consumed) != System.Buffers.OperationStatus.Done) return false;
-            if (Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format or
-                System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator or
-                System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned) return false;
-            i += consumed;
-        }
-        return true;
-    }
+    internal static bool Clean(string s) => ServiceNameRules.Clean(s);
 
-    internal static int Length(string s) => s.EnumerateRunes().Count();
+    internal static int Length(string s) => ServiceNameRules.Length(s);
 
     public static SiteSettingsInput Parse(JsonElement root)
     {
@@ -68,10 +59,9 @@ public static class SiteSettingsEditRules
         string nameText, descriptionText;
         try { nameText = name.GetString()!; descriptionText = description.GetString()!; }
         catch (InvalidOperationException) { throw new SiteSettingsInputException("body"); } // 変換できない文字列（孤立サロゲート等）
-        if (!Clean(nameText)) throw new SiteSettingsInputException("name");
+        if (ServiceNameRules.Normalize(nameText) is not { } cleanName) throw new SiteSettingsInputException("name");
         if (!Clean(descriptionText)) throw new SiteSettingsInputException("description");
-        nameText = nameText.Trim(); descriptionText = descriptionText.Trim();
-        if (nameText.Length == 0 || Length(nameText) > NameMax) throw new SiteSettingsInputException("name");
+        nameText = cleanName; descriptionText = descriptionText.Trim();
         if (Length(descriptionText) > DescriptionMax) throw new SiteSettingsInputException("description");
         int? retention = null;
         if (hasRetention)
@@ -253,9 +243,9 @@ public sealed class SiteSettingsEditService(ApplicationDbContext db, TimeProvide
                 throw new Abort(new(EventAdminStatus.Conflict, Code: "siteVersion", CurrentVersion: await db.ServiceSettings.AsNoTracking().Where(x => x.Id == 1).Select(x => x.RowVersion).SingleOrDefaultAsync(ct)));
         }
 
-        // ---- 監査：Detail は操作の事実だけ（名前・説明・理由は書かない）。操作前後の状態データ（操作履歴の詳細）には、管理者が設定するサイト名・説明と2つの設定値を書く。同じコミット。
-        var before = row is null ? null : AuditState.Build(("サイト名", row.Name), ("サイトの説明", row.Description), ("配信記録の保持日数", row.DeliveryRetentionDays), ("日次ダイジェストの送信時刻（JST）", $"{row.DailyDigestHourJst:00}:{row.DailyDigestMinuteJst:00}"));
-        var after = AuditState.Build(("サイト名", name), ("サイトの説明", description), ("配信記録の保持日数", days), ("日次ダイジェストの送信時刻（JST）", $"{hour:00}:{minute:00}"));
+        // ---- 監査：Detail は操作の事実だけ（名前・説明・理由は書かない）。操作前後の状態データ（操作履歴の詳細）には、管理者が設定するサービス名・説明と2つの設定値を書く。同じコミット。
+        var before = row is null ? null : AuditState.Build(("サービス名", row.Name), ("サイトの説明", row.Description), ("配信記録の保持日数", row.DeliveryRetentionDays), ("日次ダイジェストの送信時刻（JST）", $"{row.DailyDigestHourJst:00}:{row.DailyDigestMinuteJst:00}"));
+        var after = AuditState.Build(("サービス名", name), ("サイトの説明", description), ("配信記録の保持日数", days), ("日次ダイジェストの送信時刻（JST）", $"{hour:00}:{minute:00}"));
         db.Audits.Add(new Audit { Id = key, ActorId = s.UserId, Action = AuditAction, EntityId = AuditEntity, At = clock.GetUtcNow().ToUnixTimeSeconds(), BeforeState = before, AfterState = after });
         // 保持日数が変わったときだけ、同じコミットで別の監査を足す（値そのものは書かない）。Idは冪等照合の範囲（sst:）の外。
         if (retentionChanged)

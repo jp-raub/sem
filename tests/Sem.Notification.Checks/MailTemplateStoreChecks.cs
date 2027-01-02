@@ -32,7 +32,12 @@ static class MailTemplateStoreChecks
     }
 
     static Task PutTemplate(Env e, string kind, string? subject, string? body, bool ignoreChecks = false) => PutRaw(e, "INSERT OR REPLACE INTO \"MailTemplates\" (\"KindId\",\"SubjectTemplate\",\"BodyTemplate\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES ({0},{1},{2},1,0,{3})", ignoreChecks, kind, subject!, body!, e.Admin.Id);
-    static Task PutSettings(Env e, string name, string signature, bool ignoreChecks = false) => PutRaw(e, "INSERT OR REPLACE INTO \"MailTemplateSettings\" (\"Id\",\"ServiceName\",\"Signature\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES (1,{0},{1},1,0,{2})", ignoreChecks, name, signature, e.Admin.Id);
+    // サービス名は共通設定（ServiceSettings）、署名はメールの共通項目。以前のメール専用の名前の列（使わない）には別の名前を入れておき、どこにも出ないことも見る。
+    static async Task PutSettings(Env e, string name, string signature, bool ignoreChecks = false)
+    {
+        await PutRaw(e, "INSERT OR REPLACE INTO \"MailTemplateSettings\" (\"Id\",\"ServiceName\",\"Signature\",\"Version\",\"UpdatedAt\",\"UpdatedBy\") VALUES (1,'以前のメール名',{0},1,0,{1})", ignoreChecks, signature, e.Admin.Id);
+        await PutRaw(e, "INSERT INTO \"ServiceSettings\" (\"Id\",\"Name\",\"Description\",\"RowVersion\") VALUES (1,{0},'',1) ON CONFLICT(\"Id\") DO UPDATE SET \"Name\" = excluded.\"Name\"", ignoreChecks, name);
+    }
 
     // CHECK制約が止める壊れた行（片方だけ NULL・改行入りの件名・長すぎるサービス名など）を、同じ接続で一時的に制約を外して入れる。
     static Task PutRaw(Env e, string sql, bool ignoreChecks, params object[] args) => e.Db(async d =>
@@ -148,7 +153,7 @@ static class MailTemplateStoreChecks
         await PutSettings(e, "合成バンド", "運営事務局\n連絡は主催者まで");
         foreach (var (label, _, mail, legacy) in await ComposeAllAsync(e))
         {
-            Check(mail.Subject.StartsWith("【合成バンド】") && !mail.Subject.Contains("SEM") && mail.TextBody.StartsWith("合成バンド（Session Event Manager）です。") && mail.TextBody.Contains("運営事務局\n連絡は主催者まで\n"), "サービス名・署名が全文面へ入る：" + label);
+            Check(mail.Subject.StartsWith("【合成バンド】") && !mail.Subject.Contains("SEM") && mail.TextBody.StartsWith("合成バンド です。") && !mail.TextBody.Contains("以前のメール名") && mail.TextBody.Contains("運営事務局\n連絡は主催者まで\n"), "サービス名・署名が全文面へ入る：" + label);
             Check(mail.TextBody.EndsWith("\n運営事務局\n連絡は主催者まで\n", StringComparison.Ordinal) && legacy.TextBody.Contains("心当たり") == mail.TextBody.Contains("心当たり"), "署名はすべてのメールの最後に付き、安全の一文はその直前：" + label);
             Check(!mail.TextBody.Contains("\n\n\n"), "署名で余分な空行が増えない：" + label);
         }
@@ -163,7 +168,7 @@ static class MailTemplateStoreChecks
         // 壊れた設定（CHECK を外して入れた値）は項目ごとに既定へ。件名へ改行が入らない
         foreach (var (label, name, sig) in new (string, string, string)[]
         {
-            ("サービス名に改行", "合成\r\nBcc: x@example.invalid", ""), ("サービス名が長すぎる", new string('あ', 31), ""), ("サービス名が空白だけ", "   ", ""), ("サービス名の行区切り", "合成\u2028名", ""),
+            ("サービス名に改行", "合成\r\nBcc: x@example.invalid", ""), ("サービス名が長すぎる", new string('あ', 61), ""), ("サービス名が空白だけ", "   ", ""), ("サービス名の行区切り", "合成\u2028名", ""),
             ("署名に制御文字", "合成バンド", "署名\0"), ("署名が長すぎる", "合成バンド", new string('あ', 201)), ("署名に {{", "合成バンド", "{{event_title}}"),
         })
         {
@@ -335,6 +340,6 @@ static class MailTemplateStoreChecks
         Check(MailTemplateCommon.From(null, null) == MailTemplateCommon.Default && MailTemplateCommon.Default.SignatureBlock == "", "null は既定・署名が空ならブロックも空");
         Check(MailTemplateCommon.From("a", "x\r\ny\rz").Signature == "x\ny\nz", "署名の改行は LF へ");
         Check(MailTemplateCommon.From("a", "署名").SignatureBlock == "\n署名\n", "署名ブロックは前後に改行");
-        Check(MailTemplateCommon.From(new string('a', 30), new string('b', 200)) is { ServiceName.Length: 30, Signature.Length: 200 }, "上限ちょうどは受け付ける");
+        Check(MailTemplateCommon.From(new string('a', 60), new string('b', 200)) is { ServiceName.Length: 60, Signature.Length: 200 }, "上限ちょうどは受け付ける");
     }
 }

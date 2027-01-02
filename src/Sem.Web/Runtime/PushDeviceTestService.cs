@@ -68,7 +68,8 @@ public sealed class PushDeviceTestService(ApplicationDbContext db, TimeProvider 
 
         // ---- Tx の外：送信は1回だけ（再試行しない）。鍵・平文は送信のたびに作り、必ず消す。 ----
         PushSendOutcome outcome;
-        var plaintext = PushMessageContent.Test();
+        var service = await ServiceName.ForMessagesAsync(db, CancellationToken.None); // 読めなければ既定（例外は出さない）
+        var plaintext = PushMessageContent.Test(service);
         try
         {
             outcome = (await sender.SendAsync(new PushTarget(endpoint!, 60, "normal", new PushContent(plaintext, keys!.P256dh, keys.Auth)), CancellationToken.None)).Outcome; // 準備（監査の sending）まで済んだ送信は、要求が切れても最後まで行い結果を記録する（結果不明の retry を作らない）

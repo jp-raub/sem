@@ -11,7 +11,7 @@ public static class OperationHistoryCatalog
 
     static readonly Dictionary<string, (string Item, string Label)> System = new(StringComparer.Ordinal)
     {
-        ["SiteSettingsUpdated"] = ("共通設定／サイトの設定", "サイト名・説明などの変更"),
+        ["SiteSettingsUpdated"] = ("共通設定／サイトの設定", "サービス名・説明などの変更"),
         ["DeliveryRetentionChanged"] = ("共通設定／サイトの設定", "送信記録の保持日数の変更"),
         ["DailyDigestHourChanged"] = ("共通設定／サイトの設定", "日次ダイジェストの送信時刻の変更"),
         ["SiteThemeChanged"] = ("共通設定／UIの設定", "サイトの既定のデザイン・配色の変更"),
@@ -54,8 +54,8 @@ public static class OperationHistoryCatalog
         ["mail-settings.rolled-back"] = ("通知設定／メールの送信サーバー", "設定を前の状態へ戻す（旧）"),
         ["MailTemplateUpdated"] = ("通知設定／メール文面", "メール文面の変更"),
         ["MailTemplateReset"] = ("通知設定／メール文面", "メール文面を既定に戻す"),
-        ["MailTemplateSettingsUpdated"] = ("通知設定／メール通知の署名", "共通項目（サービス名・署名）の変更"),
-        ["MailTemplateSettingsReset"] = ("通知設定／メール通知の署名", "共通項目（サービス名・署名）を既定に戻す"),
+        ["MailTemplateSettingsUpdated"] = ("通知設定／メール通知の署名", "署名の変更"),
+        ["MailTemplateSettingsReset"] = ("通知設定／メール通知の署名", "署名を既定に戻す"),
         ["AdminNotificationPreferencesChanged"] = ("通知設定／管理者向け通知", "管理者向け通知の受け取り方法の変更"),
         ["NotificationPreferencesChanged"] = ("個人の通知設定", "通知の受け取り方法の変更"),
         ["BackupManualRun"] = ("バックアップ管理", "手動バックアップの実行"),

@@ -181,7 +181,7 @@ UI（許可要求・購読・状態表示）、service worker、manifest、解�
 
 - 配信：`GET /push-worker`（`MapSemPush`。実認証モードだけ・**認証不要**・秘密を含まない固定ファイル）。`Content-Type: text/javascript; charset=utf-8`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`（常に更新確認）、`Service-Worker-Allowed: /sem-push/`。拡張子なしの経路で配るため、`Program.cs` の `.js` 遮断・配布許可リストは変更しない。製品UIの配置は既存の `ProductUI/**` のコピー規則に含まれる。`/push-worker.js`（拡張子つき）・POST は配らない。
 - 範囲：scope は `/sem-push/`（ページが存在しない専用の範囲）。Service Workerはページを制御せず、通知の受信とクリックだけを扱う。
-- 内容（最小）：`push` で固定の汎用文言（「SEMからの通知があります」）を `showNotification`（payload・`event.data` は解釈しない。通知の中身・送信はWP25）。`notificationclick` で `/` を開く。キャッシュ・`fetch` の横取り・通信・保存・同期・ログはしない（静的検査と `tests/Sem.Push.Checks` で固定）。
+- 内容（最小）：`push` で固定の汎用文言（「新しい通知があります」）を `showNotification`（payload・`event.data` は解釈しない。通知の中身・送信はWP25）。`notificationclick` で `/` を開く。キャッシュ・`fetch` の横取り・通信・保存・同期・ログはしない（静的検査と `tests/Sem.Push.Checks` で固定）。
 
 ### mockとの差分
 

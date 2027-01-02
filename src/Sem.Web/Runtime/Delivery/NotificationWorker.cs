@@ -147,7 +147,7 @@ public sealed partial class NotificationWorker(IServiceScopeFactory scopes, Time
 
         var ttl = (int)Math.Clamp(row.ExpiresAt - now.ToUnixTimeSeconds(), 0, 600);
         PushSendResult result;
-        var content = BuildContent(protection, verdict.Message, verdict.Keys); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
+        var content = BuildContent(protection, verdict.Message, verdict.Keys, await ServiceName.ForMessagesAsync(db, ct)); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
         try { result = await sender.SendAsync(new PushTarget(verdict.Endpoint!, ttl, "normal", content), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; } // claimは残り、lease切れで回復する
         catch (Exception) { result = new(PushSendOutcome.Transient); } // 送信器の想定外の失敗は再試行できる失敗として扱う（内容は記録しない）

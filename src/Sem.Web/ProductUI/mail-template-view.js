@@ -21,7 +21,7 @@
  const REAUTH_FAILED = 'パスキーによる本人確認を確認できませんでした。保存していません。もう一度お試しください。';
  const REAUTH_LOCKED = '本人確認の失敗が続いたため、しばらく操作できません。時間をおいてお試しください。';
  const REAUTH_CANCELLED = '本人確認を完了できませんでした。保存していません。もう一度お試しください。';
- const NAME_MAX = 30, SIGNATURE_MAX = 200;
+ const SIGNATURE_MAX = 200;
  const FAIL = '通信できませんでした。接続を確認して、もう一度お試しください。';
  const SHAPE = '応答の形式を確認できませんでした。成功としては扱いません。開き直してください。';
  const FORBIDDEN = 'メール文面を表示できません。全体管理者の権限が必要です。';
@@ -44,7 +44,6 @@
   'subject-result-invalid': '展開した件名が長すぎるか、使えない文字を含みます。', 'body-result-too-long': '展開した本文が長すぎます。'
  };
  const FIELD = {
-  serviceName: 'サービス名を確認してください（前後の空白を除いて1〜' + NAME_MAX + '字。改行・制御文字・{{ }}・URLは使えません）。',
   signature: '署名を確認してください（' + SIGNATURE_MAX + '字以内。改行は使えます。制御文字・{{ }}・URLは使えません）。',
   body: '入力内容を確認してください。', operationId: '操作番号を確認できませんでした。開き直してください。', expectedVersion: '版を確認できませんでした。最新を読み直してください。'
  };
@@ -167,10 +166,10 @@
   root.dataset.busy = busy ? 'true' : 'false';
   const kindLocked = busy || !!uncertain || conflict === 'kind' || !!askState, commonLocked = busy || !!uncertain || conflict === 'common' || !!askState;
   for (const id of ['#mt-subject', '#mt-body']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
-  for (const id of ['#mt-common-name', '#mt-common-signature']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
+  for (const id of ['#mt-common-signature']) { const e = q(id); if (e) e.readOnly = busy || !!uncertain || !!askState; }
   const set = (id, off) => { const e = q(id); if (e) e.disabled = off; };
   set('#mt-save', kindLocked); set('#mt-reset', kindLocked || !D?.customized); set('#mt-load-default', busy || !!uncertain || !!askState);
-  set('#mt-common-save', commonLocked); set('#mt-common-reset', commonLocked || !L || (L.common.serviceName === 'SEM' && L.common.signature === ''));
+  set('#mt-common-save', commonLocked); set('#mt-common-reset', commonLocked || !L || L.common.signature === '');
   set('#mt-reload', busy || !!askState);
   for (const b of root.querySelectorAll('.mt-list button[data-kind]')) b.disabled = busy || !!askState;
   set('#mt-close', busy || !!askState); set('#mt-common-close', busy || !!askState); set('#mt-common-edit', busy || !!askState);
@@ -179,7 +178,7 @@
   const dirty = q('#mt-dirty'); if (dirty) dirty.textContent = !D ? '' : dirtyKind ? '未保存の変更があります' : '変更はありません';
   const cdirty = q('#mt-common-dirty'); if (cdirty) cdirty.textContent = dirtyCommon ? '未保存の変更があります' : '変更はありません';
  }
- // 入力欄の近くのエラー（kind: 件名・本文／common: サービス名・署名）。aria-invalid・aria-describedby で結び付ける。
+ // 入力欄の近くのエラー（kind: 件名・本文／common: 署名）。aria-invalid・aria-describedby で結び付ける。
  function setFieldError(scope, messages) {
   const box = q(scope === 'kind' ? '#mt-field-error' : '#mt-common-error');
   if (!box) return;
@@ -187,7 +186,7 @@
   box.hidden = messages.length === 0;
   if (messages.length === 1) box.append(el('span', { text: messages[0] }));
   else if (messages.length > 1) box.append(el('ul', {}, messages.map(m => el('li', { text: m }))));
-  for (const id of scope === 'kind' ? ['#mt-subject', '#mt-body'] : ['#mt-common-name', '#mt-common-signature']) { const e = q(id); if (e) { if (messages.length) e.setAttribute('aria-invalid', 'true'); else e.removeAttribute('aria-invalid'); } }
+  for (const id of scope === 'kind' ? ['#mt-subject', '#mt-body'] : ['#mt-common-signature']) { const e = q(id); if (e) { if (messages.length) e.setAttribute('aria-invalid', 'true'); else e.removeAttribute('aria-invalid'); } }
  }
 
  // ---- 一覧（ユーザー向け・管理者向け。表は「種類名」と「送信されるタイミング」だけ。種類名を押すと編集のモーダルが開く） ----
@@ -217,8 +216,8 @@
  }
  function paintCommon() {
   if (!L || dirtyCommon) return;
-  const n = q('#mt-common-name'), s = q('#mt-common-signature');
-  n.value = L.common.serviceName; s.value = L.common.signature;
+  const s = q('#mt-common-signature');
+  s.value = L.common.signature;
   countCommon();
  }
  // 署名の枠の表示（保存済みの値。編集はモーダルで行う）。入力中の内容には左右されない。
@@ -228,7 +227,7 @@
   sig.textContent = L.common.signature.length === 0 ? '（なし。署名は付きません）' : L.common.signature;
   name.textContent = L.common.serviceName;
  }
- const countCommon = () => { q('#mt-common-count').textContent = '署名 ' + q('#mt-common-signature').value.length + ' / ' + SIGNATURE_MAX + '字・サービス名 ' + q('#mt-common-name').value.trim().length + ' / ' + NAME_MAX + '字'; };
+ const countCommon = () => { q('#mt-common-count').textContent = '署名 ' + q('#mt-common-signature').value.length + ' / ' + SIGNATURE_MAX + '字'; };
  async function loadList(manual, discardCommon) {
   const g = generation, c = new AbortController();
   listCtl?.abort(); listCtl = c;
@@ -281,7 +280,7 @@
   } finally { if (kindCtl === c) kindCtl = null; }
  }
 
- // ---- 署名・サービス名のモーダル（「編集」で開く。保存できたら閉じる） ----
+ // ---- 署名のモーダル（「編集」で開く。保存できたら閉じる） ----
  function openCommon() {
   if (busy || askState || commonOpen) return;
   const dlg = q('#mt-common-dialog');
@@ -291,7 +290,7 @@
   dlg.querySelector('#mt-common-dialog-top').after(q('#mt-status-wrap'));
   if (!dlg.open) dlg.showModal();
   paintLocks();
-  q('#mt-common-name')?.focus();
+  q('#mt-common-signature')?.focus();
  }
  function requestCommonClose() {
   if (busy || askState || !commonOpen) return;
@@ -521,7 +520,7 @@
  }
  function conflictBox(scope) {
   return el('div', { class: 'notice mt-conflict', id: scope === 'kind' ? 'mt-conflict' : 'mt-common-conflict', role: 'alert' },
-   el('p', { text: scope === 'kind' ? '版が古くなっています。' : '共通項目の版が古くなっています。' }),
+   el('p', { text: scope === 'kind' ? '版が古くなっています。' : '署名の版が古くなっています。' }),
    el('p', { class: 'actions' }, el('button', { type: 'button', class: 'compact mt-reload-latest', id: scope === 'kind' ? 'mt-reload-latest' : 'mt-common-reload-latest', text: '最新を読み直す（入力中の内容は破棄）', onclick: () => reloadLatest(scope) })));
  }
  function reloadLatest(scope) {
@@ -560,20 +559,19 @@
  }
  function startCommonSave() {
   if (busy || !L || askState || uncertain || conflict === 'common') return;
-  const name = q('#mt-common-name').value.trim(), signature = q('#mt-common-signature').value;
+  const signature = q('#mt-common-signature').value;
   const problems = [];
-  if (name.length === 0 || name.length > NAME_MAX) problems.push('サービス名は1〜' + NAME_MAX + '字で入力してください。');
   if (signature.length > SIGNATURE_MAX) problems.push('署名は' + SIGNATURE_MAX + '字以内で入力してください。');
   if (problems.length) { setFieldError('common', problems); return; }
   setFieldError('common', []);
   const version = L.common.version;
-  ask('共通項目（サービス名・署名）を、この内容で保存します。すべてのメールのサービス名と、メールの最後に付く署名に反映されます。よろしいですか？', '保存する',
-   () => submit({ scope: 'common', action: 'save', path: API + '/common', body: { operationId: newOperation(), expectedVersion: version, serviceName: name, signature } }), () => q('#mt-common-save'));
+  ask('署名を、この内容で保存します。すべてのメールの最後に付く署名に反映されます。よろしいですか？', '保存する',
+   () => submit({ scope: 'common', action: 'save', path: API + '/common', body: { operationId: newOperation(), expectedVersion: version, signature } }), () => q('#mt-common-save'));
  }
  function startCommonReset() {
   if (busy || !L || askState || uncertain || conflict === 'common') return;
   const version = L.common.version;
-  ask('共通項目（サービス名・署名）を、初期値（サービス名「SEM」・署名なし）へ戻します。入力中の内容も破棄されます。よろしいですか？', '初期値に戻す',
+  ask('署名を、初期値（署名なし）へ戻します。入力中の内容も破棄されます。よろしいですか？', '初期値に戻す',
    () => submit({ scope: 'common', action: 'reset', path: API + '/common/reset', body: { operationId: newOperation(), expectedVersion: version } }), () => q('#mt-common-reset'));
  }
  function retry() { if (busy || askState || !uncertain) return; submit(uncertain); }
@@ -649,7 +647,7 @@
     (list?.includes('url-not-allowed') ? q('#mt-body') : q('#mt-subject'))?.focus();
     return;
    }
-   if (op.scope === 'common' && (code === 'serviceName' || code === 'signature')) { setFieldError('common', [FIELD[code]]); setNotice('error', '保存していません。' + FIELD[code]); return; }
+   if (op.scope === 'common' && code === 'signature') { setFieldError('common', [FIELD[code]]); setNotice('error', '保存していません。' + FIELD[code]); return; }
    setNotice('error', '保存していません。' + (code && FIELD[code] ? FIELD[code] : '入力内容を確認してください。')); return;
   }
   setNotice('error', MESSAGE[r.status] ?? '操作を完了できませんでした。時間をおいてお試しください。');
@@ -670,17 +668,16 @@
    const { updatedAt, replayed, ...view } = r.json;
    L.common = view; dirtyCommon = false; conflict = null; q('#mt-common-conflict')?.remove(); setFieldError('common', []);
    paintCommon(); paintCommonSummary(); paintLocks();
-   setNotice('ok', replayed ? '前回と同じ操作の結果を表示しました（二重には反映していません）。' : op.action === 'reset' ? '署名・サービス名を初期値へ戻しました。' : '署名・サービス名を保存しました。以後に送るメールから使われます（送信済みのメールは変わりません）。');
+   setNotice('ok', replayed ? '前回と同じ操作の結果を表示しました（二重には反映していません）。' : op.action === 'reset' ? '署名を初期値へ戻しました。' : '署名を保存しました。以後に送るメールから使われます（送信済みのメールは変わりません）。');
    if (op.action === 'save') closeCommon(); // 保存できたらモーダルを閉じる
   }
  }
 
  // ---- 画面の骨格 ----
  function frame(app) {
-  const name = el('input', { id: 'mt-common-name', name: 'ServiceName', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-common-help mt-common-error mt-common-count' });
   const signature = el('textarea', { id: 'mt-common-signature', name: 'Signature', rows: 3, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'mt-common-help mt-common-error mt-common-count' });
   const edited = () => { dirtyCommon = true; setFieldError('common', []); countCommon(); paintLocks(); };
-  name.addEventListener('input', edited); signature.addEventListener('input', edited);
+  signature.addEventListener('input', edited);
   const secs = Array.isArray(ctxRef.sections) ? ctxRef.sections : ['user', 'admin', 'signature'];
   root = el('div', { class: 'preview-page', id: 'mail-templates', 'data-busy': 'false' },
    ctxRef.frame ? null : el('div', { class: 'breadcrumb' }, el('a', { href: '#/', text: 'イベント一覧' }), ' / ', el('a', { href: '#/admin/service', text: 'サービス管理' }), ' / 通知内容の設定'),
@@ -703,9 +700,8 @@
     el('div', { id: 'mt-common-dialog-top' }, el('button', { id: 'mt-common-close', type: 'button', class: 'compact', text: '閉じる', onclick: requestCommonClose })),
     el('div', { id: 'mt-common-panel-body' },
      el('h2', { id: 'mt-common-heading', tabindex: '-1', text: 'メール通知の署名の編集' }),
-     el('p', { class: 'tiny', id: 'mt-common-help', text: 'サービス名は件名・本文の {{service_name}} に入ります。署名は、すべてのメールの最後に必ず付きます（文面の編集では外せません）。サービス名は1〜' + NAME_MAX + '字、署名は' + SIGNATURE_MAX + '字以内（空でも構いません。空なら何も付きません）です。{{ }} とURLは使えません。' }),
+     el('p', { class: 'tiny', id: 'mt-common-help', text: '署名は、すべてのメールの最後に必ず付きます（文面の編集では外せません）。署名は' + SIGNATURE_MAX + '字以内（空でも構いません。空なら何も付きません）です。{{ }} とURLは使えません。' }),
      el('form', { id: 'mt-common-form', novalidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); startCommonSave(); } },
-      el('label', { for: 'mt-common-name' }, el('span', { class: 'compact-caption' }, 'サービス名', el('span', { class: 'field-status required', text: '必須' })), name),
       el('label', { for: 'mt-common-signature' }, el('span', { class: 'compact-caption' }, '署名', el('span', { class: 'field-status', text: '任意' })), signature),
       el('p', { class: 'tiny muted', id: 'mt-common-count', 'aria-live': 'off' }),
       el('div', { class: 'error', id: 'mt-common-error', role: 'alert', hidden: true }),
@@ -715,7 +711,7 @@
       el('p', { class: 'tiny muted', id: 'mt-common-dirty', role: 'status' })))),
    secs.includes('signature') && el('section', { class: 'panel', id: 'mt-common-panel' }, el('h2', { text: 'メール通知の署名' }),
     el('p', { class: 'tiny', text: 'すべてのメール通知の最後に必ず付く署名です。サービス名は、件名・本文の {{service_name}} に入ります。' }),
-    el('p', { class: 'tiny muted', text: 'ここのサービス名は、メールの文面だけで使う名前です。サイトの設定の「サイト名」（画面の見出しなど）とは別に保存され、変えてもサイト名は変わりません。' }),
+    el('p', { class: 'tiny muted', text: 'サービス名は、画面の見出しと同じ名前です。「共通設定」の「サイトの設定」で変えられます。' }),
     el('dl', { class: 'tiny' }, el('dt', { text: '署名' }), el('dd', { id: 'mt-common-current-signature', style: 'white-space:pre-wrap' }), el('dt', { text: 'サービス名' }), el('dd', { id: 'mt-common-current-name' })),
     el('p', {}, el('button', { id: 'mt-common-edit', type: 'button', class: 'compact', text: '署名を編集する', onclick: openCommon })))
   );

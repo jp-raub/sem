@@ -18,28 +18,28 @@ public static class EventMailComposer
     public static OutgoingEmail Compose(string deliveryId, string kind, string to, string eventTitle, string? partTitle, DateTimeOffset at, MailTemplateOverride? template = null, MailTemplateCommon? common = null)
     {
         var (id, values) = MailTemplateValues.ForEvent(kind, eventTitle, partTitle, at); // 未知の種別は ArgumentException（現行どおり）
-        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(deliveryId, kind, to, eventTitle, partTitle, at); return (l.Subject, l.TextBody); }, common);
+        var (subject, body) = MailTemplateComposition.Build(id, values, template, () => { var l = ComposeLegacy(deliveryId, kind, to, eventTitle, partTitle, at, common?.ServiceName ?? ServiceName.Default); return (l.Subject, l.TextBody); }, common);
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, deliveryId), to, subject, body);
     }
 
     /// <summary>現行の直書き文面（レンダラーが使えないときの退避先、および既定文面の同一出力を確かめる検査の基準）。</summary>
-    public static OutgoingEmail ComposeLegacy(string deliveryId, string kind, string to, string eventTitle, string? partTitle, DateTimeOffset at)
+    public static OutgoingEmail ComposeLegacy(string deliveryId, string kind, string to, string eventTitle, string? partTitle, DateTimeOffset at, string service = ServiceName.Default)
     {
         var title = BusinessMailOutbox.Clean(eventTitle);
         var part = AuditDetailText.Name(partTitle, "（名称なし）");
         var when = Jst(at);
         var (subject, lead, atLabel) = kind switch
         {
-            NotificationScheduler.Opening => ($"【SEM】まもなく開催です：{title}", "次のイベントの開催が近づいています。", "開催日時："),
-            NotificationScheduler.Preparation => ($"【SEM】演奏の準備をお願いします：{title}", "あなたが演奏登録している曲の準備の時間が近づいています。", "開始予定："),
-            StartNotificationScheduler.Kind => ($"【SEM】演奏が始まりました：{title}", "あなたが通知を希望した曲・パートが始まりました。", "開始時刻："),
+            NotificationScheduler.Opening => ($"【{service}】まもなく開催です：{title}", "次のイベントの開催が近づいています。", "開催日時："),
+            NotificationScheduler.Preparation => ($"【{service}】演奏の準備をお願いします：{title}", "あなたが演奏登録している曲の準備の時間が近づいています。", "開始予定："),
+            StartNotificationScheduler.Kind => ($"【{service}】演奏が始まりました：{title}", "あなたが通知を希望した曲・パートが始まりました。", "開始時刻："),
             _ => throw new ArgumentException("kind")
         };
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n").Append(lead).Append("\n\n").Append("イベント：").Append(title).Append('\n');
+        body.Append(service + " です。\n\n").Append(lead).Append("\n\n").Append("イベント：").Append(title).Append('\n');
         if (kind != NotificationScheduler.Opening) body.Append(kind == NotificationScheduler.Preparation ? "曲：" : "曲・パート：").Append(part).Append('\n');
         body.Append(atLabel).Append(when).Append('\n')
-            .Append("\n詳しくは SEM のイベントページで確認できます。\nこの通知のメールは、SEM の通知設定でいつでもオフにできます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
+            .Append("\n詳しくは " + service + " のイベントページで確認できます。\nこの通知のメールは、" + service + " の通知設定でいつでもオフにできます。\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
         return new OutgoingEmail(SemMessageId.For(MessagePurpose, deliveryId), to, subject, body.ToString());
     }
 

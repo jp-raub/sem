@@ -46,7 +46,7 @@ public static class EventRollbackNotice
     /// <summary>受信箱の本文（全員共通）。</summary>
     public static string Body(string eventTitle, long changedAt) =>
         "「" + CleanTitle(eventTitle) + "」の参加登録が、管理者の操作によって変更されました。\n変更日時：" + Jst(changedAt) +
-        "\n\nご自身の現在の参加登録は、SEM のイベントのページで確認できます。\n\n" + OptOutNotice;
+        "\n\nご自身の現在の参加登録は、イベントのページで確認できます。\n\n" + OptOutNotice;
 
     /// <summary>受信箱とPushを作る。呼び出し側のトランザクションの中だけで呼ぶ。失敗は例外（呼び出し側が SAVEPOINT へ戻す）。</summary>
     public static async Task NotifyAsync(IServiceProvider services, SqliteConnection connection, SqliteTransaction transaction, RollbackNoticeRequest request, CancellationToken ct)

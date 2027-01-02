@@ -329,7 +329,7 @@ assert 'public async Task<FirstSetupAdminResult> CreateAdminAsync(' in _first an
 assert all(w not in _first_host + _first_storage for w in ('PrivilegedSetupOperator', 'IssueAsync', 'ProductStorage.OpenAsync'))
 assert _first_storage.count('CreateAdminAsync(') == 1 and 'CreateAdminAsync' not in _first_host
 assert _first_storage.index('async Task<Reply> ExecuteAdminAsync(') < _first_storage.index('startup.CreateAdminAsync(') < _first_storage.index('startup.TryHoldLease(FirstSetupStage.Admin)')
-assert "await sessionPost(c, [\"operationId\", \"email\", \"displayName\"])" in _first_host and 'FirstSetupStartup.ValidAdminInput(' in _first_host
+assert "await sessionPost(c, [\"operationId\", \"email\", \"displayName\", \"serviceName\"])" in _first_host and 'FirstSetupStartup.ValidAdminInput(' in _first_host
 assert 'startup.HandedOff = true; error.WriteLine("SEM_SETUP_DONE");' in _first_host and 'await app.StopAsync();' in _first_host
 # PR②（設計 4.1〜4.6）：POST はコードの照合と再発行（PR③で DB・鍵の作成、PR④で管理者の作成を足して4つ、メール先行 PR②で③の保存と確認を足して6つ）。コードは RandomNumberGenerator で生成し、照合は SHA-256＋定数時間比較だけ。
 # 限定セッションの Cookie・CSRF は一時鍵（ディスクへ書かない）で保護し、製品の鍵（PersistKeysToFileSystem）を使わない。

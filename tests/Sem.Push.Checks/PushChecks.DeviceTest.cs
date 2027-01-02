@@ -70,7 +70,7 @@ static partial class PushChecks
         {
             var root = doc.RootElement;
             Check(root.EnumerateObject().Select(p => p.Name).SequenceEqual(["v", "kind", "title", "body"]) && root.GetProperty("v").GetInt32() == 1 && root.GetProperty("kind").GetString() == "test" &&
-                root.GetProperty("title").GetString() == PushMessageContent.TestTitle && root.GetProperty("body").GetString() == PushMessageContent.TestBody, "平文はサーバーの固定文 {v:1,kind:test,title,body} だけ");
+                root.GetProperty("title").GetString() == "SEM" && root.GetProperty("body").GetString() == PushMessageContent.TestBody, "平文はサーバーの固定文 {v:1,kind:test,title,body} だけ");
             Check(root.GetProperty("title").GetString()!.Length is >= 1 and <= 40 && root.GetProperty("body").GetString()!.Length is >= 1 and <= 120 && c1.Plaintext.Length is > 0 and <= 1024, "件名1〜40字・本文1〜120字・平文は1024バイト以内");
         }
         var plainText = System.Text.Encoding.UTF8.GetString(c1.Plaintext);

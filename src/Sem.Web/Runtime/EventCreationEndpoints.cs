@@ -273,7 +273,7 @@ public static class EventCreationEndpoints
         app.MapSemProfileQuestions();
         // 全体管理権限の付与・解除（WP22 PR①）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemAdminRoles();
-        // サイト設定（サイト名・説明）の読取・保存（WP22 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
+        // サイト設定（サービス名・説明）の読取・保存（WP22 PR③）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemSiteSettings();
         // メール文面（業務通知8種）と共通項目の読取・保存・既定へ戻す（T30 ③-3）。同じ全体管理者向けの登録に載せる（実認証モードだけ）。
         app.MapSemMailTemplates();

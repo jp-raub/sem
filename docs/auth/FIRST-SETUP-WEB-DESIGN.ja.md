@@ -265,7 +265,7 @@
 | `POST /api/first-setup/code/renew` | `{}`。常に202（発行したか・抑止したかを区別しない） |
 | `POST /api/first-setup/storage` | セッション必須。`{operationId}`。段階Aだけ |
 | `POST /api/first-setup/mail`・`/mail/verify` | セッション必須。③'の保存・送信と受信確認（[FIRST-SETUP-MAIL-FIRST-DESIGN](FIRST-SETUP-MAIL-FIRST-DESIGN.ja.md) 4.2） |
-| `POST /api/first-setup/admin` | セッション必須。`{operationId, email, displayName}`。成功は `{stage:"mail-sent", mail:"sent"}`、③'未確認は409 `mail-required` |
+| `POST /api/first-setup/admin` | セッション必須。`{operationId, email, displayName, serviceName}`（`serviceName` は[サービス名](../ui/SERVICE-NAME-CONNECTION.ja.md)。外れたら400 `invalid-input`＋`field`）。成功は `{stage:"mail-sent", mail:"sent"}`、③'未確認は409 `mail-required` |
 | `GET /health/live`・`/api/version` | 既存どおり |
 | `GET /health/ready` | 503 `{"status":"setup-pending｜setup-applying｜setup-failed"}` |
 | その他の `/api/**`・他メソッド | 503 `{"reason":"maintenance"}` |

@@ -121,10 +121,11 @@ public sealed partial class NotificationWorker
     async Task<string> SendAdminPushAsync(ApplicationDbContext db, IDataProtectionProvider? protection, AdminNotificationDelivery row, AdminVerdict v, CancellationToken ct)
     {
         var ttl = (int)Math.Clamp(row.Expires - clock.GetUtcNow().ToUnixTimeSeconds(), 0, 600);
+        var service = await ServiceName.ForMessagesAsync(db, ct);
         bool accepted = false, transient = false, notConfigured = false, permanent = false; var gone = new List<AdminDevice>();
         foreach (var device in v.Devices!)
         {
-            var content = BuildContent(protection, v.Ref is null ? "admin" : "admin:" + v.Ref, new SealedKeys(device.P256dh, device.Auth)); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
+            var content = BuildContent(protection, v.Ref is null ? "admin" : "admin:" + v.Ref, new SealedKeys(device.P256dh, device.Auth), service); // 本文は送信1回分だけ。作れなければ null（本文なしで送る）
             PushSendResult result;
             try { result = await sender.SendAsync(new PushTarget(device.Endpoint, ttl, "normal", content), ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

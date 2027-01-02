@@ -62,6 +62,10 @@ static class ContentChecks
             var r = doc.RootElement;
             Check(r.GetProperty("v").GetInt32() == 1 && r.GetProperty("kind").GetString() == kind && r.GetProperty("title").GetString() == "SEM" && r.GetProperty("body").GetString()!.Length is > 0 and <= 120, "固定文：" + kind + " は v=1・kind一致・title=SEM・本文120文字以内");
         }
+        // 件名は運用者が決めたサービス名。40文字（コードポイント）を超える分は「…」
+        string TitleOf(byte[] b) { using var doc = JsonDocument.Parse(b); return doc.RootElement.GetProperty("title").GetString()!; }
+        Check(TitleOf(PushMessageContent.ForKind("manual", "合成サービス")!) == "合成サービス" && TitleOf(PushMessageContent.ForKind("admin:x", "合成サービス")!) == "合成サービス" && TitleOf(PushMessageContent.Test("合成サービス")) == "合成サービス", "件名はサービス名");
+        Check(TitleOf(PushMessageContent.ForKind("manual", new string('あ', 40))!) == new string('あ', 40) && TitleOf(PushMessageContent.ForKind("manual", new string('あ', 60))!) == new string('あ', 39) + "…", "件名は40文字まで。長いサービス名は末尾を「…」にする");
         Check(PushMessageContent.ForKind("x") is null && PushMessageContent.ForKind(null) is null && PushMessageContent.ForKind("test") is null, "未知の種類（test を含む）は本文なし");
     }
 

@@ -160,7 +160,7 @@ static class FirstSetupMailChecks
         public Task<Resp> Save(string? op = null, string host = SmtpHost, object? port = null, string? username = SmtpUser, string? password = SmtpPassword, string recipient = Recipient) =>
             Post(FirstSetupHost.MailRoute, Settings(op, host, port, username, password, recipient));
         public Task<Resp> Verify(string token) => Post(FirstSetupHost.MailVerifyRoute, JsonSerializer.Serialize(new { token }));
-        public Task<Resp> Admin(string email) => Post(FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email, displayName = DisplayName }));
+        public Task<Resp> Admin(string email) => Post(FirstSetupHost.AdminRoute, JsonSerializer.Serialize(new { operationId = Op(), email, displayName = DisplayName, serviceName = "合成サービス" }));
         public async Task<string> State() => (await Send(HttpMethod.Get, FirstSetupHost.StateRoute, cookie: Auth)).Body;
 
         /// <summary>偽SMTPが最後に受け取った1通の本文。</summary>

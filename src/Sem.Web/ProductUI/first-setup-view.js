@@ -174,7 +174,7 @@
   $('fs-mail-password').value = ''; sentHere = false;
   const email = $('fs-email');
   if (recipient && (email.value === '' || email.value === prefilled)) email.value = prefilled = recipient;
-  show('admin', '最初の管理者の登録情報を入力してください。', options);
+  show('admin', 'サービス名と、最初の管理者の登録情報を入力してください。', options);
  }
 
  // ---- ① コード ----
@@ -309,7 +309,7 @@
   clearError(); setBusy(true, button); say('受信を確認しています…');
   const r = await post('/api/first-setup/mail/verify', { token: mailToken });
   setBusy(false, button);
-  if (r.status === 200) { mailToken = null; await refresh(); say('受信を確認しました。最初の管理者の登録情報を入力してください。'); return; }
+  if (r.status === 200) { mailToken = null; await refresh(); say('受信を確認しました。サービス名と、最初の管理者の登録情報を入力してください。'); return; }
   say('');
   if (r.status === 400 && r.json?.code === 'verification') {
    mailToken = null; await refresh();
@@ -333,15 +333,16 @@
  $('fs-admin-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (busy) return;
-  const email = $('fs-email'), name = $('fs-name'), submit = $('fs-admin-submit'), redo = $('fs-mail-redo');
+  const service = $('fs-service'), email = $('fs-email'), name = $('fs-name'), submit = $('fs-admin-submit'), redo = $('fs-mail-redo');
   clearError();
+  if (!service.value.trim()) { fail('サービス名を入力してください。', service); return; }
   if (!email.value.trim()) { fail('メールアドレスを入力してください。', email); return; }
   if (!name.value.trim()) { fail('表示名を入力してください。', name); return; }
   setBusy(true, submit, redo); say('登録しています。画面を閉じずにお待ちください。');
-  const r = await post('/api/first-setup/admin', { operationId: hex32(), email: email.value.trim(), displayName: name.value.trim() });
+  const r = await post('/api/first-setup/admin', { operationId: hex32(), email: email.value.trim(), displayName: name.value.trim(), serviceName: service.value.trim() });
   setBusy(false, submit, redo);
   if (r.status === 200 && r.json?.stage === 'mail-sent') {
-   serverStage = 'mail-sent'; clearTimeout(pollTimer); forget(); email.value = ''; name.value = '';
+   serverStage = 'mail-sent'; clearTimeout(pollTimer); forget(); service.value = ''; email.value = ''; name.value = '';
    show('mail-sent', '確認メールを送りました。'); return;
   }
   say('');
@@ -350,6 +351,7 @@
   if (r.status === 409 && (code === 'already-initialized' || code === 'admin-exists')) { await finished(false); return; }
   if (sessionGone(r)) { await refresh(); fail(SESSION_LOST); return; }
   if (code === 'mail-required' || code === 'state') { await refresh(); fail(ADMIN_ERRORS[code]); return; }
+  if (code === 'invalid-input' && r.json.field === 'serviceName') { fail('サービス名を確認してください（1〜60文字。制御文字・URL・{{ }}は使えません）。', service); schedule(); return; }
   fail(ADMIN_ERRORS[code] ?? '登録できませんでした。サーバーの運用者がログの SEM_SETUP_ADMIN の行を確認してください。', code === 'invalid-input' ? email : null);
   schedule();
  });

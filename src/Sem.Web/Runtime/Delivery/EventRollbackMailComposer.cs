@@ -10,17 +10,17 @@ public static class EventRollbackMailComposer
 {
     public const string MessagePurpose = "sem-event-rollback-mail";
 
-    public static OutgoingEmail Compose(string deliveryId, string to, string eventTitle, long changedAt)
+    public static OutgoingEmail Compose(string deliveryId, string to, string eventTitle, long changedAt, string service = ServiceName.Default)
     {
         var title = EventRollbackNotice.CleanTitle(eventTitle);
         var body = new StringBuilder();
-        body.Append("SEM（Session Event Manager）です。\n\n")
+        body.Append(service).Append(" です。\n\n")
             .Append("次のイベントの参加登録が、管理者の操作によって変更されました。\n\n")
             .Append("イベント：").Append(title).Append('\n')
             .Append("変更日時：").Append(EventRollbackNotice.Jst(changedAt)).Append('\n')
-            .Append("\nご自身の現在の参加登録は、SEM のイベントのページで確認できます。\n\n")
+            .Append("\nご自身の現在の参加登録は、").Append(service).Append(" のイベントのページで確認できます。\n\n")
             .Append(EventRollbackNotice.OptOutNotice).Append('\n')
             .Append("\nこのメールに心当たりがない場合は、破棄してください。\nこのメールは送信専用です。\n");
-        return new OutgoingEmail(SemMessageId.For(MessagePurpose, deliveryId), to, "【SEM】参加登録が変更されました：" + title, body.ToString());
+        return new OutgoingEmail(SemMessageId.For(MessagePurpose, deliveryId), to, "【" + service + "】参加登録が変更されました：" + title, body.ToString());
     }
 }

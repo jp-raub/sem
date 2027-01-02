@@ -324,7 +324,7 @@ static class FirstSetupChecks
             // コード検証・CSRF・再発行（PR②）は FirstSetupCodeChecks.cs、DB・鍵の作成（PR③）は FirstSetupStorageChecks.cs、管理者の作成（PR④）は FirstSetupAdminChecks.cs。通常APIは無い。
             var storageWithoutSession = await h.Send(HttpMethod.Post, FirstSetupHost.StorageRoute, body: "{\"operationId\":\"" + new string('a', 32) + "\"}");
             Check(storageWithoutSession.Status == 403 && storageWithoutSession.Body == "{\"code\":\"session\"}", "DB・鍵の作成（PR③）は限定セッション必須（なしは 403 session）");
-            var adminWithoutSession = await h.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body: "{\"operationId\":\"" + new string('a', 32) + "\",\"email\":\"x@example.invalid\",\"displayName\":\"x\"}");
+            var adminWithoutSession = await h.Send(HttpMethod.Post, FirstSetupHost.AdminRoute, body: "{\"operationId\":\"" + new string('a', 32) + "\",\"email\":\"x@example.invalid\",\"displayName\":\"x\",\"serviceName\":\"合成\"}");
             Check(adminWithoutSession.Status == 403 && adminWithoutSession.Body == "{\"code\":\"session\"}", "管理者の作成（PR④）は限定セッション必須（なしは 403 session）");
             foreach (var (method, path) in new[] { (HttpMethod.Get, FirstSetupHost.AdminRoute),
                          (HttpMethod.Post, FirstSetupHost.StateRoute), (HttpMethod.Get, FirstSetupHost.CodeRoute), (HttpMethod.Post, FirstSetupHost.CsrfRoute), (HttpMethod.Get, "/api/events"), (HttpMethod.Post, "/api/setup/confirm") }) {

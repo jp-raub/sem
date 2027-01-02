@@ -53,7 +53,8 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
     /// <param name="mail">
     /// 受信を確認済みのメール設定。あれば、発行と<b>同じトランザクション</b>で作成する利用者を作成者・検証者にして有効化する（どれか1つでも失敗すれば全部巻き戻す）。
     /// </param>
-    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false, bool web = false, SetupMailActivation? mail = null)
+    /// <param name="serviceName">初回設定で決めたサービス名（<see cref="ServiceNameRules"/> を通した値）。あれば同じトランザクションで <c>ServiceSettings</c> へ保存する。null（CLI）は何もしない。</param>
+    public async Task<PrivilegedSetupIssue> IssueAsync(string email, string displayName, bool reissue, CancellationToken ct, bool terminal = false, bool web = false, SetupMailActivation? mail = null, string? serviceName = null)
     {
         if (terminal && web) throw new ArgumentException("Web からの端末表示の発行はできません。", nameof(terminal));
         var normalized = new UpperInvariantLookupNormalizer().NormalizeEmail(email)!;
@@ -123,6 +124,7 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
                     await ActivateMailAsync(mail, user.Id, now, ct);
                     await db.SaveChangesAsync(ct);
                 }
+                if (serviceName is not null) await SaveServiceNameAsync(serviceName, user.Id, now, ct);
                 await transaction.CommitAsync(ct);
                 return new PrivilegedSetupIssue(reissue ? PrivilegedSetupIssueResult.Reissued : PrivilegedSetupIssueResult.Created, user.Id, ticket.Id, token);
             }
@@ -142,6 +144,17 @@ public sealed class PrivilegedSetupOperator(ApplicationDbContext db, TimeProvide
             db.ChangeTracker.Clear();
             await db.Database.CloseConnectionAsync();
         }
+    }
+
+    // 呼び出し側のトランザクション内。共通設定（サイトの設定）の「サービス名」と同じ行。監査は操作の事実だけ（名前は書かない）。
+    async Task SaveServiceNameAsync(string name, string userId, long now, CancellationToken ct)
+    {
+        var row = await db.ServiceSettings.SingleOrDefaultAsync(x => x.Id == 1, ct);
+        if (row?.Name == name) return;
+        if (row is null) db.ServiceSettings.Add(new ServiceSettings { Id = 1, Name = name, RowVersion = 1 });
+        else { row.Name = name; row.RowVersion++; }
+        db.Audits.Add(new Audit { ActorId = userId, Action = "SiteSettingsUpdated", EntityId = "site", At = now, Detail = "初回設定：サービス名を決めた" });
+        await db.SaveChangesAsync(ct);
     }
 
     // 呼び出し側のトランザクション内。以前の改訂（有効・直前・候補）は全て Superseded にし、直前を空にする

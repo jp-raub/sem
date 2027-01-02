@@ -75,7 +75,7 @@ async function screen(label){
  page.on('pageerror',e=>errors.push(e.message));
  await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.hostname!=='127.0.0.1'){external.push(u.hostname);return route.abort();}return route.continue();});
  const response=await page.goto(base+'/#/login');
- check(response.status()===503&&(await page.locator('h1').innerText())==='メンテナンス中です'&&(await page.title())==='メンテナンス中 — SEM',label+'：ブラウザーで汎用メンテナンス画面');
+ check(response.status()===503&&(await page.locator('h1').innerText())==='メンテナンス中です'&&(await page.title())==='メンテナンス中',label+'：ブラウザーで汎用メンテナンス画面');
  check(await page.locator('script,form,input,button,a').count()===0,label+'：操作・スクリプトのない固定文1枚');
  for(const width of[320,390,768,1440])for(const colorScheme of['light','dark']){await page.setViewportSize({width,height:844});await page.emulateMedia({colorScheme});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+'：幅'+width+'・'+colorScheme+'で横はみ出しなし');}
  check(errors.length===0&&external.length===0,label+'：例外・外部通信0');
@@ -217,7 +217,7 @@ async function codeHost(env){
    check(JSON.parse((await request('/health/ready')).body).status==='mock-ui-ready'&&status(dir).state==='applied'&&status(dir).trigger==='web','コード：同じプロセスで通常起動（mock-ui-ready・trigger=web）');
    await page.click('#mg-reload');
    await until(async()=>(await page.locator('#mg-title').count())===0&&(await page.locator('#mc-code').count())===0,'通常の画面');
-   check((await page.title())!=='メンテナンス中 — SEM','コード：再読み込みで通常の画面');
+   check((await page.title())!=='メンテナンス中','コード：再読み込みで通常の画面');
   }else{
    check(await page.locator('#mg-form').isHidden()&&(await textOf(page,'#mg-guide')).includes('apply-migrations'),'コード：backup-unavailable は実行欄なし・運用者コマンドの案内');
   }

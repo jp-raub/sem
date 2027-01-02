@@ -21,7 +21,7 @@ function run(data) {
   handlers.push(ev);
   return { shown, waits, handlers };
 }
-const FIX = { t: 'SEM', o: { body: 'SEMからの通知があります', tag: 'sem-push' } };
+const FIX = { t: 'お知らせ', o: { body: '新しい通知があります', tag: 'sem-push' } };
 function expectFallback(data, name) {
   const r = run(data);
   check(r.shown.length === 1 && r.shown[0].t === FIX.t && r.shown[0].o.body === FIX.o.body && r.shown[0].o.tag === FIX.o.tag && r.waits.length === 1, '固定文へ戻る：' + name);
