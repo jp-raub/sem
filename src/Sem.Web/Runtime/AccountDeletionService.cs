@@ -222,7 +222,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
         if (request is null) return AccountDeletionStatus.NotFound;
         if (request.UserId == s.UserId) return AccountDeletionStatus.Forbidden;
 
-        string? key = null, toEmail = null, toName = null;
+        string? key = null;
         if (approve)
         {
             var target = await db.Users.AsNoTracking().Where(u => u.Id == request.UserId).Select(u => new { u.Email, u.IsAdmin, u.Bootstrap, u.DisplayName }).SingleOrDefaultAsync(ct);
@@ -230,7 +230,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
             if (target.IsAdmin || target.Bootstrap) return AccountDeletionStatus.Conflict;
             if (await UpcomingBlockAsync(request.UserId, ct) is not null) return AccountDeletionStatus.HasUpcoming; // 申請後に参加登録が増えた場合（キーのメールを送る前に止める）
             if (!SemMail.IsAvailable(mail) || string.IsNullOrEmpty(target.Email)) return AccountDeletionStatus.MailUnavailable;
-            key = NewKey(); toEmail = target.Email; toName = target.DisplayName;
+            key = NewKey();
             if (!await SendKeyAsync(target.Email, request.Id, key, target.DisplayName, ct)) return AccountDeletionStatus.MailUnavailable;
         }
 
@@ -264,9 +264,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
                 foreach (var eventId in upcomingSpectators)
                     await EventWaitlistService.PromoteAsync(db, eventId, clock.GetUtcNow(), ct);
                 db.ChangeTracker.Clear();
-                // QNT21：消去でメールアドレスが無くなるため、完了メールの宛先と表示名を暗号化して一時保存する（送信または7日で消す）。
-                if (protection is not null && toEmail is not null)
-                    db.AccountDeletionMails.Add(AccountDeletionMailer.Stash(protection, request.Id, toEmail, toName ?? "", now));
+                // QNT21（1/2 変更）：削除の知らせは復旧キーつきの1通だけ（承認の時点で送信済み）。削除完了だけの別メールは送らない（宛先の一時保存もしない）。
                 db.DeletedAccounts.Add(new DeletedAccount { UserId = request.UserId, DeletedAt = now, RecoveryKeyHash = KeyHash(NormalizeKey(key)!), RequestId = request.Id });
                 db.Audits.Add(new Audit { Id = Guid.NewGuid().ToString(), ActorId = admin.Id, Action = ApprovedAction, EntityId = request.UserId, At = now, Detail = "アカウント削除を承認し、個人情報を消去" });
                 ApprovalRecordWriter.Add(db, ApprovalRecordWriter.AccountDeletion, request.Id, null, request.UserId, admin.Id, true, request.CreatedAt, now, "アカウントの削除", request.Reason, decisionReason); // 申請者の理由は、直後の消去（EraseAsync）で消える
@@ -291,7 +289,7 @@ public sealed class AccountDeletionService(ApplicationDbContext db, TimeProvider
 
     async Task<bool> SendKeyAsync(string recipient, string requestId, string key, string displayName, CancellationToken ct)
     {
-        var body = $"{displayName} さん\n\nSEM のアカウントの削除が承認されました。アカウントのメールアドレス・パスキー・プロフィールなどは削除されます（表示名と、参加登録などの履歴は残ります）。\n\n" +
+        var body = $"{displayName} さん\n\nSEM のアカウントの削除が承認され、アカウントを削除しました。メールアドレス・パスキー・プロフィールなどは消去されています（表示名と、参加登録などの履歴は残ります）。\n\n" +
                    $"復旧キー：{key}\n\nこのキーは、削除前のアカウントの履歴を新しいアカウントへ引き継ぐ復旧の申請に使います。キーはこのメールにだけ記載しています。再発行できませんので、大切に保管してください。キーを知る人は誰でも復旧を申請できるため、他の人へ見せないでください。\n" +
                    "復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n\n心当たりがない場合は、すぐに管理者へ連絡してください。\n";
         try

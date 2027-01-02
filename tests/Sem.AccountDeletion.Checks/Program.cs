@@ -112,9 +112,7 @@ var kept=new (string Table,string Column)[]
  Check(sender.Sent.Count==1&&sender.Sent[0].Recipient=="target@example.invalid","復旧キーを本人の登録メールへ1通送る");
  var body=sender.Sent[0].TextBody;var keyText=System.Text.RegularExpressions.Regex.Match(body,@"SEM-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}").Value;
  Check(keyText.Length==27,"メール本文に復旧キー（SEM-5字×4）");
- var stash=await db.AccountDeletionMails.AsNoTracking().SingleAsync();
- Check(stash.RequestId==id&&stash.Status=="Pending"&&stash.Expires-stash.Due==7*24*3600&&!stash.ProtectedPayload.Contains("target@example.invalid")&&!stash.ProtectedPayload.Contains("削除する人")&&!stash.ProtectedPayload.Contains(keyText),"承認で完了メールの宛先・表示名を暗号化して一時保存する（平文・キーを含まない）");
- Check(AccountDeletionMailer.Open(protection,stash.ProtectedPayload) is {To:"target@example.invalid",Name:"削除する人"},"保存した宛先は復号できる");
+ Check(!await db.AccountDeletionMails.AnyAsync()&&body.Contains("アカウントを削除しました")&&body.Contains("復旧キー"),"削除の知らせは復旧キーつきの1通だけ（削除完了だけのメールの宛先は保存しない）。本文で削除済みと分かる");
  var stored=await db.DeletedAccounts.SingleAsync();
  Check(stored.UserId=="target"&&stored.RecoveryKeyHash==AccountDeletionService.KeyHash(AccountDeletionService.NormalizeKey(keyText)!)&&!stored.RecoveryKeyHash.Contains(keyText),"キー本体は保存せずハッシュだけ");
  Check(AccountDeletionService.NormalizeKey(keyText.ToLowerInvariant().Replace("-"," "))==AccountDeletionService.NormalizeKey(keyText)&&AccountDeletionService.NormalizeKey("SEM-xx")==null,"キーは大文字小文字・区切りを問わず照合でき、形式違いは拒否");

@@ -57,11 +57,10 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.RegistrationMixed] = "続けた申し込み・取り消しなど、種類が混ざる操作を1通にまとめて送るとき（件名と前後の文だけ編集できます）",
         [MailTemplateCatalog.PasskeyDeleteVerify] = "パスキーの削除で、メールアドレスの確認が必要なとき",
         [MailTemplateCatalog.AccountDeletionRequested] = "アカウントの削除を申請したとき（受付のお知らせ）",
-        [MailTemplateCatalog.AccountDeletionApproved] = "アカウントの削除が承認されたとき（復旧キーつき）",
-        [MailTemplateCatalog.AccountDeletionCompleted] = "アカウントの削除が完了したとき"
+        [MailTemplateCatalog.AccountDeletionApproved] = "アカウントの削除が承認されたとき（削除の知らせと復旧キー）"
     };
 
-    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted, MailTemplateCatalog.JoinCompleted, MailTemplateCatalog.PasskeyDeleteVerify, MailTemplateCatalog.AccountDeletionRequested, MailTemplateCatalog.AccountDeletionApproved, MailTemplateCatalog.AccountDeletionCompleted];
+    static readonly HashSet<string> AuthKinds = [MailTemplateCatalog.JoinVerify, MailTemplateCatalog.PasskeyAddVerify, MailTemplateCatalog.EmailChangeVerify, MailTemplateCatalog.RecoveryLink, MailTemplateCatalog.JoinNotice, MailTemplateCatalog.PasskeyAdded, MailTemplateCatalog.PasskeyDeleted, MailTemplateCatalog.EmailChangeUnavailable, MailTemplateCatalog.EmailChanged, MailTemplateCatalog.RecoveryCompleted, MailTemplateCatalog.JoinCompleted, MailTemplateCatalog.PasskeyDeleteVerify, MailTemplateCatalog.AccountDeletionRequested, MailTemplateCatalog.AccountDeletionApproved];
 
     static readonly Dictionary<string, string> Kinds = new(StringComparer.Ordinal)
     {
@@ -73,7 +72,7 @@ public static class MailTemplateLabels
         [MailTemplateCatalog.EmailChangeUnavailable] = "メール変更不可の通知", [MailTemplateCatalog.EmailChanged] = "メール変更完了の通知", [MailTemplateCatalog.RecoveryCompleted] = "パスキー復旧完了の通知", [MailTemplateCatalog.JoinCompleted] = "登録完了の通知",
         [MailTemplateCatalog.JoinVerify] = "登録のメール確認", [MailTemplateCatalog.PasskeyAddVerify] = "パスキー追加の確認", [MailTemplateCatalog.EmailChangeVerify] = "メール変更の確認", [MailTemplateCatalog.RecoveryLink] = "パスキー復旧の案内", [MailTemplateCatalog.PasskeyDeleteVerify] = "パスキー削除の確認",
         [MailTemplateCatalog.SpectatorConfirmed] = "観覧の確定", [MailTemplateCatalog.SpectatorWaiting] = "観覧のキャンセル待ちの受付", [MailTemplateCatalog.SpectatorReleased] = "観覧の取り消し", [MailTemplateCatalog.ReleaseRequested] = "参加の取り消し申請の受付", [MailTemplateCatalog.RegistrationMixed] = "申し込み内容の変更（まとめて1通）",
-        [MailTemplateCatalog.AccountDeletionRequested] = "アカウント削除の受付", [MailTemplateCatalog.AccountDeletionApproved] = "アカウント削除の承認と復旧キー", [MailTemplateCatalog.AccountDeletionCompleted] = "アカウント削除の完了"
+        [MailTemplateCatalog.AccountDeletionRequested] = "アカウント削除の受付", [MailTemplateCatalog.AccountDeletionApproved] = "アカウント削除の承認と復旧キー"
     };
 
     static readonly Dictionary<string, string> Items = new(StringComparer.Ordinal)
