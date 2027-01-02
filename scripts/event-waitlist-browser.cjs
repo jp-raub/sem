@@ -83,6 +83,25 @@ async function body({ page, context, base, check, database }) {
  await page.waitForFunction(() => !document.querySelector('#waitlist-own'));
  check(waits().length === 0 && await sp.isEnabled(), '取り下げ：行が消え、再び申し込める');
 
+ // ================= 2b. 応答だけが失われたキャンセル待ちの申込み：同じ operationId で再送しても二重に並ばない =================
+ // サーバーは申込みを処理して保存するが、画面には500が届く（結果不明）。成功と表示せず、再送は同じ operationId・同じ内容で、キャンセル待ちの行・受信箱の通知は1件だけ。
+ const SPEC = '**/api/ui/events/*/spectator';
+ const waitMsgs = () => rows("SELECT Id FROM Messages WHERE UserId = ? AND Title LIKE '%キャンセル待ちを受け付け%'", ME).length, msgBefore = waitMsgs();
+ const specOps = []; const onReq = r => { if (r.method() === 'POST' && /\/api\/ui\/events\/[^/]+\/spectator$/.test(r.url())) specOps.push(JSON.parse(r.postData() || '{}').operationId); };
+ page.on('request', onReq);
+ await page.route(SPEC, async route => { await route.fetch(); await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'x' }) }); });
+ await submit.click(); await page.waitForSelector('#entry-error');
+ await page.unroute(SPEC);
+ check((await page.locator('#entry-error').textContent()).includes('確認できません') && await page.locator('#dialog[open]').count() === 0 && waits().length === 1 && waits()[0].UserId === ME, '応答だけ失われた申込み：成功・キャンセル待ちのお知らせを出さず「確認できません」と示す（サーバーには1行だけ保存済み）');
+ await submit.click(); await page.waitForFunction(() => document.querySelector('#dialog')?.open && document.querySelector('#dialog-title')?.textContent === 'キャンセル待ちになりました'); noticeShown++; await page.locator('#dialog #modal-submit').click(); await page.waitForFunction(() => !document.querySelector('#dialog').open);
+ page.off('request', onReq);
+ await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
+ check(specOps.length === 2 && specOps[0] === specOps[1] && /^[0-9a-f-]{36}$/.test(specOps[0]), '再送は同じ operationId（GUID）を使う');
+ check(waits().length === 1 && waits()[0].Sequence === 1 && !specs().includes(ME) && waitMsgs() === msgBefore + 1, '再送後も、キャンセル待ちの行は1件（順番1）・観覧には入らず、受信箱の通知は1件（二重に並ばない）');
+ await page.locator('[data-wl-cancel]').click();
+ await page.waitForFunction(() => !document.querySelector('#waitlist-own'));
+ check(waits().length === 0 && await sp.isEnabled(), '検査の後始末：取り下げて元の状態へ戻す');
+
  // ================= 3. 再申込み → 管理者が先着の観覧者を解除すると繰り上がり、受信箱へ通知 =================
  await submitWait();
  await page.waitForFunction(() => document.querySelector('#waitlist-own-state')?.textContent.includes('1番目'));
