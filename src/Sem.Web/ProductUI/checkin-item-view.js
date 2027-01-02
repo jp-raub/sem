@@ -206,7 +206,7 @@ window.SemCheckinItemView=(()=>{
   const {esc}=c,people=c.readers?c.readers():[],done=new Map((d.confirmations||[]).filter(x=>x.current).map(x=>[x.userId,x.confirmedAt]));
   const rows=people.map(p=>`<tr><td>${esc(p.displayName)}</td><td>${done.has(p.userId)?'確認済み'+(done.get(p.userId)?'（'+esc(fmt(done.get(p.userId)))+'）':''):'<strong>未確認</strong>'}</td></tr>`).join('');
   const box=document.createElement('div');box.setAttribute('data-checkin-admin','');box.className='checkin-confirm-admin';
-  box.innerHTML=`<h3>確認・対応事項</h3><ol>${d.items.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ol><p class="tiny muted">QRの読取り・コード入力のあと、参加者と管理者の両方に表示されます。参加者が未確認でも受付は完了できます。</p>${rows?`<div class="table-wrap"><table><thead><tr><th>参加者</th><th>確認</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="tiny muted">QRを読み取った参加者は、まだいません。</p>'}`;
+  box.innerHTML=`<h3>確認・対応事項</h3><ol>${d.items.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ol><p class="tiny muted">QRの読取り・コード入力・手動受付のあと、参加者と管理者の両方に表示されます。参加者が未確認でも受付は完了できます。</p>${rows?`<div class="table-wrap"><table><thead><tr><th>参加者</th><th>確認</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="tiny muted">QRの読取りか受付のあった参加者は、まだいません。</p>'}`;
   (pane.querySelector('.reception-history')||pane.querySelector('#checkin-content')||pane).after(box);
  }
  async function loadAdmin(c){
