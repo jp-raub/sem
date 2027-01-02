@@ -149,7 +149,7 @@ public static class MailTemplateCatalog
     public const string JoinVerify = "join.verify", PasskeyAddVerify = "passkey.add.verify", EmailChangeVerify = "email.change.verify", RecoveryLink = "recovery.link", PasskeyDeleteVerify = "passkey.delete.verify";
 
     /// <summary>アカウント削除まわりの本人宛3種（受付・承認と復旧キー・完了）。</summary>
-    public const string AccountDeletionRequested = "account.deletion.requested", AccountDeletionApproved = "account.deletion.approved", AccountDeletionCompleted = "account.deletion.completed";
+    public const string AccountDeletionRequested = "account.deletion.requested", AccountDeletionApproved = "account.deletion.approved";
 
     /// <summary>リンクつき4種を一覧（編集画面）に出すか。再認証つきの保存API・画面（段階B）が入ったので true。</summary>
     public const bool ListReauthKinds = true;
@@ -288,16 +288,13 @@ public static class MailTemplateCatalog
         Link(PasskeyDeleteVerify, "{{service_name}} パスキー削除の確認",
             "{{service_name}} のアカウントからパスキーを削除する操作を受け付けました。\n\n次のリンクを開き、メールアドレスの確認を完了してください。その後、元の画面へ戻ってパスキーでの本人確認に進みます。\n{{link}}\n",
             "このリンクは削除の操作を始めてから{{valid_for}}以内に限り有効です。心当たりがない場合は、このメールを破棄してください（パスキーは削除されません）。\n"),
-        // アカウント削除の3種。現行の直書きと同一出力（安全の一文は固定部品）。復旧キーは承認のメールにだけ入る必須の値。
+        // アカウント削除の2種（受付・承認と復旧キー。削除完了だけのメールは廃止）。現行の直書きと同一出力（安全の一文は固定部品）。復旧キーは承認のメールにだけ入る必須の値（削除の知らせはこの1通）。
         Auth(AccountDeletionRequested, Items(("display_name", Line())),
             "{{service_name}} アカウント削除の申請を受け付けました",
             "{{display_name}} さん\n\n{{service_name}} のアカウントの削除の申請を受け付けました。管理者が内容を確認し、承認または却下します。\n\n承認されると、アカウントは削除され、その旨と復旧キーをメールでお知らせします。却下された場合や、取り下げた場合は、アカウントはそのまま使えます。\n", "心当たりがない場合は、すぐにログインして申請を取り下げ、管理者へ連絡してください。\n"),
         Auth(AccountDeletionApproved, Items(("display_name", Line()), ("recovery_key", Line(required: true))),
             "{{service_name}} アカウント削除のお知らせと復旧キー",
-            "{{display_name}} さん\n\n{{service_name}} のアカウントの削除が承認されました。アカウントのメールアドレス・パスキー・プロフィールなどは削除されます（表示名と、参加登録などの履歴は残ります）。\n\n復旧キー：{{recovery_key}}\n\nこのキーは、削除前のアカウントの履歴を新しいアカウントへ引き継ぐ復旧の申請に使います。キーはこのメールにだけ記載しています。再発行できませんので、大切に保管してください。キーを知る人は誰でも復旧を申請できるため、他の人へ見せないでください。\n復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n", "心当たりがない場合は、すぐに管理者へ連絡してください。\n"),
-        Auth(AccountDeletionCompleted, Items(("display_name", Line())),
-            "{{service_name}} アカウントの削除が完了しました",
-            "{{display_name}} さん\n\n{{service_name}} のアカウントの削除が完了しました。メールアドレス・パスキー・プロフィールなどは消去されています。\n\nこのメールに復旧キーは書かれていません（キーは、削除の承認をお知らせしたメールにだけ記載しています）。\n", "心当たりがない場合は、管理者へお問い合わせください。\n"),
+            "{{display_name}} さん\n\n{{service_name}} のアカウントの削除が承認され、アカウントを削除しました。メールアドレス・パスキー・プロフィールなどは消去されています（表示名と、参加登録などの履歴は残ります）。\n\n復旧キー：{{recovery_key}}\n\nこのキーは、削除前のアカウントの履歴を新しいアカウントへ引き継ぐ復旧の申請に使います。キーはこのメールにだけ記載しています。再発行できませんので、大切に保管してください。キーを知る人は誰でも復旧を申請できるため、他の人へ見せないでください。\n復旧を申請できるのは、新しいアカウントの登録から1週間以内で、イベントへの参加登録などをしていない間だけです。\n", "心当たりがない場合は、すぐに管理者へ連絡してください。\n"),
     ];
 
     /// <summary>編集可能な種類の定義表（編集不可の5種は載らない）。</summary>
